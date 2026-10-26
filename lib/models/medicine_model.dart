@@ -14,7 +14,16 @@ class MedicineModel {
   final int colorValue;
   final String pharmacyPhone;
 
-  bool get isLowStock => remainingStock <= 5;
+  final String? form;
+  final String? mealTiming;
+  final DateTime? startDate;
+  final DateTime? endDate;
+  final List<int>? daysOfWeek;
+  final int? lowStockThreshold;
+  final String? groupId;
+  final String? notes;
+
+  bool get isLowStock => remainingStock <= (lowStockThreshold ?? 5);
 
   MedicineModel({
     required this.id,
@@ -31,6 +40,14 @@ class MedicineModel {
     this.totalStock = 30,
     this.colorValue = 0xFF2563EB,
     this.pharmacyPhone = '+1 (555) 742-7629',
+    this.form,
+    this.mealTiming,
+    this.startDate,
+    this.endDate,
+    this.daysOfWeek,
+    this.lowStockThreshold = 5,
+    this.groupId,
+    this.notes,
   });
 
   factory MedicineModel.fromJson(Map<String, dynamic> json) {
@@ -55,6 +72,18 @@ class MedicineModel {
           ? (json['colorValue'] as num).toInt()
           : int.tryParse(json['colorValue']?.toString() ?? '0xFF2563EB') ?? 0xFF2563EB,
       pharmacyPhone: json['pharmacyPhone']?.toString() ?? '+1 (555) 742-7629',
+      form: json['form']?.toString(),
+      mealTiming: json['mealTiming']?.toString(),
+      startDate: json['startDate'] != null ? DateTime.tryParse(json['startDate'].toString()) : null,
+      endDate: json['endDate'] != null ? DateTime.tryParse(json['endDate'].toString()) : null,
+      daysOfWeek: json['daysOfWeek'] is List
+          ? (json['daysOfWeek'] as List).map((e) => int.tryParse(e.toString()) ?? 1).toList()
+          : null,
+      lowStockThreshold: json['lowStockThreshold'] is num
+          ? (json['lowStockThreshold'] as num).toInt()
+          : int.tryParse(json['lowStockThreshold']?.toString() ?? '5') ?? 5,
+      groupId: json['groupId']?.toString(),
+      notes: json['notes']?.toString(),
     );
   }
 
@@ -75,6 +104,14 @@ class MedicineModel {
       'totalStock': totalStock,
       'colorValue': colorValue,
       'pharmacyPhone': pharmacyPhone,
+      'form': form,
+      'mealTiming': mealTiming,
+      'startDate': startDate?.toIso8601String(),
+      'endDate': endDate?.toIso8601String(),
+      'daysOfWeek': daysOfWeek,
+      'lowStockThreshold': lowStockThreshold ?? 5,
+      'groupId': groupId,
+      'notes': notes,
     };
   }
 
@@ -93,6 +130,14 @@ class MedicineModel {
     int? totalStock,
     int? colorValue,
     String? pharmacyPhone,
+    String? form,
+    String? mealTiming,
+    DateTime? startDate,
+    DateTime? endDate,
+    List<int>? daysOfWeek,
+    int? lowStockThreshold,
+    String? groupId,
+    String? notes,
   }) {
     return MedicineModel(
       id: id ?? this.id,
@@ -109,6 +154,14 @@ class MedicineModel {
       totalStock: totalStock ?? this.totalStock,
       colorValue: colorValue ?? this.colorValue,
       pharmacyPhone: pharmacyPhone ?? this.pharmacyPhone,
+      form: form ?? this.form,
+      mealTiming: mealTiming ?? this.mealTiming,
+      startDate: startDate ?? this.startDate,
+      endDate: endDate ?? this.endDate,
+      daysOfWeek: daysOfWeek ?? this.daysOfWeek,
+      lowStockThreshold: lowStockThreshold ?? this.lowStockThreshold,
+      groupId: groupId ?? this.groupId,
+      notes: notes ?? this.notes,
     );
   }
 }

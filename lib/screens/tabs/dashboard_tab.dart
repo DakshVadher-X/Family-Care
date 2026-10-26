@@ -20,6 +20,7 @@ import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/language_service.dart';
 import 'package:familycare/services/permission_service.dart';
 import 'package:familycare/screens/tabs/vitals_tab.dart';
+import 'package:familycare/widgets/add_medicine_sheet.dart';
 
 class DashboardTab extends StatefulWidget {
   final VoidCallback onNavigateToFamily;
@@ -1071,96 +1072,11 @@ class _DashboardTabState extends State<DashboardTab> {
       return;
     }
 
-    final nameCtrl = TextEditingController();
-    final dosageCtrl = TextEditingController();
-    String selectedSlot = 'Morning';
-    String selectedMember = 'Grandma Rose';
+    final initialMember = (_selectedMemberFilter == 'All' || _selectedMemberFilter == 'All Family')
+        ? null
+        : _selectedMemberFilter;
 
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: [
-            const Icon(Icons.medication_rounded, color: AppColors.secondaryTeal),
-            const SizedBox(width: 8),
-            Text('add_prescription_title'.tr),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: InputDecoration(labelText: '${'med_name'.tr} (e.g. Lisinopril)'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: dosageCtrl,
-                decoration: InputDecoration(labelText: '${'dosage'.tr} (e.g. 10mg Tablet)'),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: selectedSlot,
-                decoration: const InputDecoration(labelText: 'Schedule Time Slot'),
-                items: _timeSlots
-                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                    .toList(),
-                onChanged: (val) => selectedSlot = val ?? 'Morning',
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: selectedMember,
-                decoration: const InputDecoration(labelText: 'Family Member'),
-                items: FamilyService.currentMembers
-                    .map((m) => DropdownMenuItem(value: m.name, child: Text(m.name)))
-                    .toList(),
-                onChanged: (val) => selectedMember = val ?? 'Grandma Rose',
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('cancel'.tr),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.secondaryTeal,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () async {
-              if (nameCtrl.text.trim().isNotEmpty) {
-                final messenger = ScaffoldMessenger.of(context);
-                final nav = Navigator.of(ctx);
-                final medName = nameCtrl.text.trim();
-                final medDosage = dosageCtrl.text.trim().isEmpty ? '1 dose' : dosageCtrl.text.trim();
-                await MedicineService.addMedicine(
-                  MedicineModel(
-                    id: 'med-${DateTime.now().millisecondsSinceEpoch}',
-                    name: medName,
-                    dosage: medDosage,
-                    time: MedicineService.defaultTimeForSlot(selectedSlot),
-                    slot: selectedSlot,
-                    forWhom: selectedMember,
-                    instructions: 'Take as directed with water',
-                  ),
-                );
-                if (mounted) {
-                  nav.pop();
-                  messenger.showSnackBar(
-                    SnackBar(content: Text('Prescription added for $selectedMember')),
-                  );
-                }
-              }
-            },
-            child: Text('save_dose'.tr),
-          ),
-        ],
-      ),
-    );
+    AddMedicineSheet.show(context, initialMemberName: initialMember);
   }
 
   void _showDeleteMedicineDialog(BuildContext context, MedicineModel med) {

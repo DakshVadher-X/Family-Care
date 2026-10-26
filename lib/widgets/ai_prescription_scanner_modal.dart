@@ -4,13 +4,12 @@ import 'package:image_picker/image_picker.dart';
 import 'package:familycare/core/constants/app_colors.dart';
 import 'package:familycare/core/utils/device_utils.dart';
 import 'package:familycare/models/family_member_model.dart';
-import 'package:familycare/models/medicine_model.dart';
 import 'package:familycare/services/family_service.dart';
 import 'package:familycare/services/language_service.dart';
 import 'package:familycare/services/medicine_safety_service.dart';
 import 'package:familycare/services/medicine_scan_service.dart';
-import 'package:familycare/services/medicine_service.dart';
 import 'package:familycare/services/senior_mode_service.dart';
+import 'package:familycare/widgets/add_medicine_sheet.dart';
 
 enum _ScanStep {
   selectMember,
@@ -57,22 +56,19 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
 
   _ScanStep _currentStep = _ScanStep.selectMember;
   FamilyMemberModel? _selectedMember;
-  File? _capturedImage;
+  final List<File> _capturedImages = [];
 
   // Form Controllers
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _dosageController = TextEditingController();
-  final TextEditingController _instructionsController = TextEditingController();
   final TextEditingController _stockController = TextEditingController(text: '30');
   final TextEditingController _expiryController = TextEditingController();
 
-  String _selectedSlot = 'Morning';
-  TimeOfDay _selectedTime = const TimeOfDay(hour: 8, minute: 0);
+  String? _extractedForm;
   List<String> _candidateNames = [];
   List<MedicineSafetyWarning> _safetyWarnings = [];
-  bool _isSaving = false;
-
-  final List<String> _slots = ['Morning', 'Afternoon', 'Evening', 'Night'];
+  double _topMatchScore = 0.0;
+  bool _hasConfirmedOrEditedName = false;
 
   @override
   void initState() {
@@ -84,8 +80,13 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
 
     _initSelectedMember();
 
-    // Re-check allergy warnings when user modifies medicine name
-    _nameController.addListener(_evaluateSafety);
+    _nameController.addListener(() {
+      _evaluateSafety();
+      if (!_hasConfirmedOrEditedName) {
+        setState(() => _hasConfirmedOrEditedName = true);
+      }
+    });
+
     _expiryController.addListener(() {
       if (mounted) setState(() {});
     });
@@ -111,7 +112,6 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     _laserController.dispose();
     _nameController.dispose();
     _dosageController.dispose();
-    _instructionsController.dispose();
     _stockController.dispose();
     _expiryController.dispose();
     super.dispose();
@@ -131,7 +131,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     }
   }
 
-  Future<void> _pickImage(ImageSource source) async {
+  Future<void> _pickImage(ImageSource source, {bool append = false}) async {
     try {
       DeviceUtils.hapticMedium();
       final XFile? pickedFile = await _picker.pickImage(
@@ -145,11 +145,14 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
 
       final file = File(pickedFile.path);
       setState(() {
-        _capturedImage = file;
+        if (!append) {
+          _capturedImages.clear();
+        }
+        _capturedImages.add(file);
         _currentStep = _ScanStep.analyzing;
       });
 
-      _startScan(file);
+      _startScan();
     } catch (_) {
       DeviceUtils.hapticLight();
       if (mounted) {
@@ -163,12 +166,12 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     }
   }
 
-  Future<void> _startScan(File file) async {
+  Future<void> _startScan() async {
     _laserController.repeat(reverse: true);
     DeviceUtils.hapticMedium();
 
     try {
-      final result = await MedicineScanService.scanImage(file);
+      final result = await MedicineScanService.scanImages(_capturedImages);
 
       if (!mounted) return;
       _laserController.stop();
@@ -183,15 +186,13 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
 
       DeviceUtils.hapticSuccess();
       _nameController.text = result.medicineName;
-
-      final dosageText = result.strength.isNotEmpty
-          ? (result.form != null ? '${result.strength} ${result.form}' : result.strength)
-          : (result.form ?? '1 dose');
-      _dosageController.text = dosageText;
-
-      _instructionsController.text = 'Take as directed by your doctor';
+      _dosageController.text = result.strength;
+      _extractedForm = result.form;
       _expiryController.text = result.expiry ?? '';
       _candidateNames = result.candidateNames;
+      _topMatchScore = result.topMatchScore;
+      // If top catalog match is strong, name is already good; otherwise require user touch
+      _hasConfirmedOrEditedName = result.topMatchScore >= 0.70;
 
       _evaluateSafety();
 
@@ -207,159 +208,36 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     }
   }
 
-  void _onSlotChanged(String newSlot) {
-    setState(() {
-      _selectedSlot = newSlot;
-      _selectedTime = MedicineService.defaultTimeOfDayForSlot(newSlot);
-    });
-  }
-
-  Future<void> _pickTime() async {
-    DeviceUtils.hapticLight();
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: _selectedTime,
-    );
-    if (picked != null && mounted) {
-      setState(() => _selectedTime = picked);
-    }
-  }
-
-  String _formatTimeOfDay(TimeOfDay time) {
-    final hour = time.hourOfPeriod == 0 ? 12 : time.hourOfPeriod;
-    final minute = time.minute.toString().padLeft(2, '0');
-    final period = time.period == DayPeriod.am ? 'AM' : 'PM';
-    return '$hour:$minute $period';
-  }
-
-  bool _isDateExpired(String expiryText) {
-    try {
-      final clean = expiryText.trim();
-      final parts = clean.split(RegExp(r'[\/\-\.]'));
-      if (parts.length == 2) {
-        final month = int.tryParse(parts[0]);
-        var year = int.tryParse(parts[1]);
-        if (month != null && year != null) {
-          if (year < 100) year += 2000;
-          final now = DateTime.now();
-          if (year < now.year) return true;
-          if (year == now.year && month < now.month) return true;
-        }
-      } else if (parts.length == 3) {
-        var year = int.tryParse(parts[2]);
-        final month = int.tryParse(parts[1]);
-        if (year != null && month != null) {
-          if (year < 100) year += 2000;
-          final now = DateTime.now();
-          if (year < now.year) return true;
-          if (year == now.year && month < now.month) return true;
-        }
-      }
-    } catch (_) {}
-    return false;
-  }
-
-  Future<void> _savePrescription() async {
+  /// Continues into Step 3 (Schedule) of the AddMedicineSheet stepper as required by B5.
+  void _continueToScheduleStepper() {
     if (_nameController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a medicine name')),
+        SnackBar(content: Text('scan_field_name'.tr)),
       );
       return;
     }
 
-    final hasHighAllergy = _safetyWarnings.any((w) => w.isHigh);
-    if (hasHighAllergy) {
-      DeviceUtils.hapticHeavy();
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Row(
-            children: [
-              const Icon(Icons.warning_amber_rounded, color: Color(0xFFEF4444)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'scan_allergy_warning_dialog_title'.tr,
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                ),
-              ),
-            ],
-          ),
-          content: Text(
-            'scan_allergy_warning_dialog_msg'.tr,
-            style: const TextStyle(fontSize: 14),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text('cancel'.tr),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFEF4444),
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text('scan_save_anyway'.tr),
-            ),
-          ],
-        ),
-      );
-
-      if (confirmed != true) return;
-    }
-
-    setState(() => _isSaving = true);
-
-    final targetMember = _selectedMember?.name ?? 'Grandma Rose';
-    final targetMemberId = _selectedMember?.id;
+    final chosenMember = _selectedMember?.name;
     final medName = _nameController.text.trim();
-    final dosage = _dosageController.text.trim().isNotEmpty
-        ? _dosageController.text.trim()
-        : '1 dose';
-    final instructions = _instructionsController.text.trim().isNotEmpty
-        ? _instructionsController.text.trim()
-        : 'Take as directed by your doctor';
+    final dosage = _dosageController.text.trim();
     final stock = int.tryParse(_stockController.text.trim()) ?? 30;
+    final expiry = _expiryController.text.trim();
+    final form = _extractedForm;
 
-    final newMed = MedicineModel(
-      id: 'med-${DateTime.now().millisecondsSinceEpoch}',
-      name: medName,
-      dosage: dosage,
-      time: _formatTimeOfDay(_selectedTime),
-      slot: _selectedSlot,
-      forWhom: targetMember,
-      memberId: targetMemberId,
-      instructions: instructions,
-      remainingStock: stock,
-      totalStock: stock,
-      colorValue: _selectedMember != null ? _selectedMember!.color.toARGB32() : 0xFF2563EB,
-    );
-
-    await MedicineService.addMedicine(newMed);
-    DeviceUtils.hapticSuccess();
-
-    if (!mounted) return;
+    // Pop scanner sheet
     Navigator.pop(context);
     widget.onScanComplete?.call();
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: AppColors.success,
-        content: Row(
-          children: [
-            const Icon(Icons.check_circle_rounded, color: Colors.white),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '$medName (${'scan_saved_success'.tr})',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
-      ),
+    // Open Step 3 (Schedule, index 2) of the stepper
+    AddMedicineSheet.show(
+      context,
+      initialMemberName: chosenMember,
+      initialStep: 2, // Step 3: Schedule
+      initialMedicineName: medName,
+      initialStrength: dosage,
+      initialForm: form,
+      initialStock: stock,
+      initialExpiry: expiry,
     );
   }
 
@@ -472,7 +350,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
                   ),
                   const SizedBox(height: 16),
 
-                  // Step Content Router
+                  // Step Content
                   _buildStepContent(isDark, textColor, subtextColor, isSenior),
                 ],
               ),
@@ -503,9 +381,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     }
   }
 
-  // ===========================================================================
-  // STEP 1 - WHO IS THIS FOR?
-  // ===========================================================================
+  // STEP 1 - MEMBER SELECT
   Widget _buildStep1SelectMember(
     bool isDark,
     Color textColor,
@@ -526,8 +402,6 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
           ),
         ),
         const SizedBox(height: 12),
-
-        // Member Selection Horizontal Chips
         SizedBox(
           height: isSenior ? 58 : 52,
           child: ListView.separated(
@@ -595,86 +469,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
             },
           ),
         ),
-
-        const SizedBox(height: 16),
-
-        // Show Selected Member's Allergies
-        if (_selectedMember != null) ...[
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1E293B) : Colors.grey.shade50,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: isDark ? Colors.white10 : AppColors.lightBorder,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      _selectedMember!.allergies.isEmpty
-                          ? Icons.check_circle_rounded
-                          : Icons.warning_amber_rounded,
-                      color: _selectedMember!.allergies.isEmpty
-                          ? AppColors.success
-                          : const Color(0xFFEF4444),
-                      size: 16,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '${_selectedMember!.name}\'s ${'scan_allergies'.tr}:',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: textColor,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                if (_selectedMember!.allergies.isEmpty ||
-                    (_selectedMember!.allergies.length == 1 &&
-                        _selectedMember!.allergies.first.toLowerCase() == 'none'))
-                  Text(
-                    'scan_no_allergies'.tr,
-                    style: const TextStyle(fontSize: 12, color: AppColors.success),
-                  )
-                else
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: _selectedMember!.allergies.map((allergy) {
-                      return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEF4444).withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFEF4444).withValues(alpha: 0.3)),
-                        ),
-                        child: Text(
-                          allergy,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFFEF4444),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-        ],
-
-        // Continue Button
+        const SizedBox(height: 20),
         ElevatedButton.icon(
           style: ElevatedButton.styleFrom(
             backgroundColor: AppColors.primaryBlue,
@@ -696,9 +491,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     );
   }
 
-  // ===========================================================================
-  // STEP 2 - CAPTURE (CAMERA / GALLERY)
-  // ===========================================================================
+  // STEP 2 - CAPTURE
   Widget _buildStep2Capture(
     bool isDark,
     Color textColor,
@@ -740,7 +533,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
             ),
           ),
 
-        // Viewfinder Scanner Box
+        // Viewfinder Scanner Box with Overlay Capture Tip
         Container(
           height: 190,
           decoration: BoxDecoration(
@@ -762,16 +555,26 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
                       color: AppColors.secondaryTeal,
                     ),
                     const SizedBox(height: 10),
-                    Text(
-                      'scan_tip'.tr,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    // Capture tips overlay
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.6),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        'scan_capture_tip'.tr,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
-
-              // Corner Crosshairs
               _buildCornerCrosshairs(),
             ],
           ),
@@ -811,9 +614,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     );
   }
 
-  // ===========================================================================
-  // STEP 3 - ANALYZING / OCR RUNNING
-  // ===========================================================================
+  // STEP 3 - ANALYZING
   Widget _buildStep3Analyzing(
     bool isDark,
     Color textColor,
@@ -823,7 +624,6 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Viewfinder with Captured Image & Laser Beam Sweep
         Container(
           height: 220,
           clipBehavior: Clip.antiAlias,
@@ -836,16 +636,12 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
             fit: StackFit.expand,
             alignment: Alignment.center,
             children: [
-              if (_capturedImage != null)
+              if (_capturedImages.isNotEmpty)
                 Image.file(
-                  _capturedImage!,
+                  _capturedImages.last,
                   fit: BoxFit.cover,
                 ),
-
-              // Dark overlay to accentuate laser
               Container(color: Colors.black.withValues(alpha: 0.2)),
-
-              // Animated Laser Sweep
               AnimatedBuilder(
                 animation: _laserController,
                 builder: (context, _) {
@@ -869,15 +665,11 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
                   );
                 },
               ),
-
-              // Corner Crosshairs
               _buildCornerCrosshairs(),
             ],
           ),
         ),
-
         const SizedBox(height: 20),
-
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -902,9 +694,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     );
   }
 
-  // ===========================================================================
-  // FAILED OCR STATE
-  // ===========================================================================
+  // FAILED OCR VIEW
   Widget _buildFailedOcrView(
     bool isDark,
     Color textColor,
@@ -943,7 +733,6 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
           ),
         ),
         const SizedBox(height: 20),
-
         Row(
           children: [
             Expanded(
@@ -978,22 +767,21 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     );
   }
 
-  // ===========================================================================
-  // STEP 4 - CONFIRM & EDIT PRESCRIPTION
-  // ===========================================================================
+  // STEP 4 - CONFIRM & REVIEW SCAN
   Widget _buildStep4ConfirmEdit(
     bool isDark,
     Color textColor,
     Color subtextColor,
     bool isSenior,
   ) {
-    final hasHighAllergy = _safetyWarnings.any((w) => w.isHigh);
-    final isExpired = _expiryController.text.isNotEmpty && _isDateExpired(_expiryController.text);
+    final isExpired = _expiryController.text.isNotEmpty && MedicineScanService.isDateExpired(_expiryController.text);
+    final isLowConfidence = _topMatchScore < 0.65;
+    final canProceed = _nameController.text.trim().isNotEmpty && (!isLowConfidence || _hasConfirmedOrEditedName);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. Safety Warnings
+        // Allergy Warning
         if (_safetyWarnings.isNotEmpty) ...[
           ..._safetyWarnings.map((warning) {
             final isHigh = warning.isHigh;
@@ -1007,32 +795,13 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
                 border: Border.all(color: warnColor.withValues(alpha: 0.4), width: 1.5),
               ),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    isHigh ? Icons.warning_rounded : Icons.info_outline_rounded,
-                    color: warnColor,
-                    size: 22,
-                  ),
+                  Icon(isHigh ? Icons.warning_rounded : Icons.info_outline_rounded, color: warnColor, size: 22),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          warning.title,
-                          style: TextStyle(
-                            fontSize: isSenior ? 14 : 13,
-                            fontWeight: FontWeight.bold,
-                            color: warnColor,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          warning.message,
-                          style: TextStyle(fontSize: isSenior ? 13 : 12, color: textColor),
-                        ),
-                      ],
+                    child: Text(
+                      '${warning.title}: ${warning.message}',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: warnColor),
                     ),
                   ),
                 ],
@@ -1041,7 +810,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
           }),
         ],
 
-        // 2. Expiry Warning
+        // Expiry Warning
         if (isExpired) ...[
           Container(
             margin: const EdgeInsets.only(bottom: 12),
@@ -1070,10 +839,39 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
           ),
         ],
 
-        // 3. Alternative Candidate Chips (if OCR found other names)
+        // Amber "Please check the name" Banner if low confidence
+        if (isLowConfidence && !_hasConfirmedOrEditedName) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF59E0B).withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFF59E0B), width: 1.5),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'scan_check_name_banner'.tr,
+                    style: const TextStyle(
+                      color: Color(0xFFF59E0B),
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+
+        // Did you mean: candidate chips
         if (_candidateNames.isNotEmpty) ...[
           Text(
-            'scan_candidate_names'.tr,
+            'scan_did_you_mean'.tr,
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: subtextColor),
           ),
           const SizedBox(height: 6),
@@ -1089,6 +887,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
                 onPressed: () {
                   DeviceUtils.hapticLight();
                   _nameController.text = cand;
+                  setState(() => _hasConfirmedOrEditedName = true);
                   _evaluateSafety();
                 },
               );
@@ -1097,8 +896,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
           const SizedBox(height: 12),
         ],
 
-        // 4. Form Fields
-        // Medicine Name
+        // Form Fields
         TextField(
           controller: _nameController,
           style: TextStyle(fontSize: isSenior ? 16 : 14, fontWeight: FontWeight.bold),
@@ -1110,7 +908,6 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
         ),
         const SizedBox(height: 12),
 
-        // Dosage / Strength
         TextField(
           controller: _dosageController,
           style: TextStyle(fontSize: isSenior ? 15 : 14),
@@ -1122,52 +919,6 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
         ),
         const SizedBox(height: 12),
 
-        // Slot & Specific Time Row
-        Row(
-          children: [
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                initialValue: _selectedSlot,
-                decoration: InputDecoration(
-                  labelText: 'scan_field_slot'.tr,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                items: _slots.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
-                onChanged: (val) {
-                  if (val != null) _onSlotChanged(val);
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: InkWell(
-                onTap: _pickTime,
-                borderRadius: BorderRadius.circular(14),
-                child: InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: 'scan_field_time'.tr,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        _formatTimeOfDay(_selectedTime),
-                        style: TextStyle(fontSize: isSenior ? 15 : 13, fontWeight: FontWeight.w600),
-                      ),
-                      const Icon(Icons.access_time_rounded, size: 18),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        // Stock & Expiry Row
         Row(
           children: [
             Expanded(
@@ -1197,29 +948,25 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
             ),
           ],
         ),
-        const SizedBox(height: 12),
 
-        // Instructions
-        TextField(
-          controller: _instructionsController,
-          style: TextStyle(fontSize: isSenior ? 14 : 13),
-          decoration: InputDecoration(
-            labelText: 'scan_field_instructions'.tr,
-            prefixIcon: const Icon(Icons.description_outlined),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-          ),
-        ),
         const SizedBox(height: 14),
 
-        // Safety Disclaimer
-        Text(
-          'scan_disclaimer'.tr,
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 11, color: subtextColor, fontStyle: FontStyle.italic),
+        // Add second photo button
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            foregroundColor: AppColors.secondaryTeal,
+            side: const BorderSide(color: AppColors.secondaryTeal),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          onPressed: () => _pickImage(ImageSource.camera, append: true),
+          icon: const Icon(Icons.add_a_photo_outlined),
+          label: Text('scan_add_another_photo'.tr),
         ),
+
         const SizedBox(height: 16),
 
-        // Save & Retake Buttons
+        // Action Buttons: Retake & Continue to Schedule Stepper
         Row(
           children: [
             Expanded(
@@ -1237,19 +984,17 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
               flex: 2,
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: hasHighAllergy ? const Color(0xFFDC2626) : AppColors.success,
+                  backgroundColor: canProceed ? AppColors.primaryBlue : Colors.grey.shade400,
                   foregroundColor: Colors.white,
                   padding: EdgeInsets.symmetric(vertical: isSenior ? 16 : 14),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
-                onPressed: _isSaving ? null : _savePrescription,
-                icon: Icon(hasHighAllergy ? Icons.warning_rounded : Icons.check_circle_rounded),
+                onPressed: canProceed ? _continueToScheduleStepper : null,
+                icon: const Icon(Icons.arrow_forward_rounded),
                 label: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    hasHighAllergy
-                        ? 'scan_save_anyway'.tr
-                        : (isSenior ? 'scan_senior_save'.tr : 'scan_save'.tr),
+                    'add_med_step_schedule'.tr,
                     style: TextStyle(fontSize: isSenior ? 16 : 14, fontWeight: FontWeight.bold),
                   ),
                 ),

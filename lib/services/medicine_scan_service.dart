@@ -4,6 +4,7 @@ import 'dart:ui' show Rect;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:familycare/core/network/api_client.dart';
 import 'package:familycare/core/network/api_endpoints.dart';
+import 'package:familycare/services/drug_catalog_service.dart';
 
 /// Represents parsed metadata from an image of a medicine container or prescription.
 class MedicineScanResult {
@@ -14,6 +15,7 @@ class MedicineScanResult {
   final String? expiry;
   final double confidence;
   final List<String> candidateNames;
+  final double topMatchScore;
 
   const MedicineScanResult({
     this.rawText = '',
@@ -23,12 +25,14 @@ class MedicineScanResult {
     this.expiry,
     this.confidence = 0.0,
     this.candidateNames = const [],
+    this.topMatchScore = 0.0,
   });
 
   factory MedicineScanResult.empty() => const MedicineScanResult();
 
   bool get isEmpty => medicineName.isEmpty && strength.isEmpty && rawText.isEmpty;
   bool get isNotEmpty => !isEmpty;
+  bool get isLowConfidence => topMatchScore < 0.65 || medicineName.isEmpty;
 }
 
 /// Static service that performs OCR and text parsing on medicine packaging and prescriptions.
@@ -39,29 +43,58 @@ class MedicineScanService {
 
   /// Scans an image file of medicine packaging, bottle, or prescription slip.
   static Future<MedicineScanResult> scanImage(File image) async {
-    if (useBackendAi) {
-      final backendResult = await _tryBackendExtraction(image);
+    return scanImages([image]);
+  }
+
+  /// Scans multiple images (e.g. front and back) and merges the recognized text.
+  static Future<MedicineScanResult> scanImages(List<File> images) async {
+    if (images.isEmpty) return MedicineScanResult.empty();
+
+    if (useBackendAi && images.length == 1) {
+      final backendResult = await _tryBackendExtraction(images.first);
       if (backendResult != null && backendResult.isNotEmpty) {
         return backendResult;
       }
     }
 
-    return _performOnDeviceOcr(image);
+    return _performOnDeviceOcr(images);
   }
 
-  /// On-device OCR using Google ML Kit Text Recognition with Latin script.
-  static Future<MedicineScanResult> _performOnDeviceOcr(File image) async {
+  /// On-device OCR using Google ML Kit Text Recognition with Latin script across one or more photos.
+  static Future<MedicineScanResult> _performOnDeviceOcr(List<File> images) async {
     final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
-      final inputImage = InputImage.fromFile(image);
-      final RecognizedText recognizedText = await textRecognizer.processImage(inputImage);
+      final StringBuffer combinedRaw = StringBuffer();
+      final List<_LineCandidate> allLines = [];
 
-      final rawText = recognizedText.text;
+      for (final image in images) {
+        final inputImage = InputImage.fromFile(image);
+        final RecognizedText recognizedText = await textRecognizer.processImage(inputImage);
+
+        if (recognizedText.text.trim().isNotEmpty) {
+          if (combinedRaw.isNotEmpty) combinedRaw.writeln('\n---');
+          combinedRaw.write(recognizedText.text);
+
+          for (final block in recognizedText.blocks) {
+            for (final line in block.lines) {
+              final text = line.text.trim();
+              if (text.isNotEmpty) {
+                allLines.add(_LineCandidate(
+                  text: text,
+                  rect: line.boundingBox,
+                ));
+              }
+            }
+          }
+        }
+      }
+
+      final rawText = combinedRaw.toString();
       if (rawText.trim().isEmpty) {
         return MedicineScanResult.empty();
       }
 
-      return _parseRecognizedText(recognizedText);
+      return _parseRecognizedText(rawText, allLines);
     } catch (_) {
       // Gracefully handle any OCR or file errors without crashing
       return MedicineScanResult.empty();
@@ -71,67 +104,49 @@ class MedicineScanService {
   }
 
   /// Parses text blocks and lines into structured medicine fields.
-  static MedicineScanResult _parseRecognizedText(RecognizedText recognizedText) {
-    final rawText = recognizedText.text;
-
-    // Collect all lines with bounding box info
-    final List<_LineCandidate> lineCandidates = [];
-
-    for (final block in recognizedText.blocks) {
-      for (final line in block.lines) {
-        final text = line.text.trim();
-        if (text.isNotEmpty) {
-          lineCandidates.add(_LineCandidate(
-            text: text,
-            rect: line.boundingBox,
-          ));
-        }
-      }
-    }
-
+  static MedicineScanResult _parseRecognizedText(String rawText, List<_LineCandidate> lineCandidates) {
     // 1. Extract Strength / Dosage
-    final strength = _extractStrength(rawText);
+    final strength = extractStrength(rawText);
 
     // 2. Extract Dosage Form
-    final form = _extractForm(rawText);
+    final form = extractForm(rawText);
 
     // 3. Extract Expiry Date
-    final expiry = _extractExpiry(rawText);
+    final expiry = extractExpiry(rawText);
 
-    // 4. Extract Medicine Name Candidates
-    final candidates = _extractNameCandidates(lineCandidates, strength: strength, form: form);
-    final medicineName = candidates.isNotEmpty ? candidates.first : '';
-    final alternativeCandidates = candidates.length > 1
-        ? candidates.sublist(1).take(4).toList()
-        : <String>[];
+    // 4. Extract Medicine Name Candidates using DrugCatalog fuzzy ranking
+    final candidateResult = _extractNameAndCandidates(lineCandidates, rawText: rawText);
 
-    // 5. Calculate simple confidence heuristic (0.0 to 1.0)
+    // 5. Calculate overall confidence heuristic
     double confidence = 0.0;
-    if (medicineName.isNotEmpty) confidence += 0.45;
-    if (strength.isNotEmpty) confidence += 0.25;
-    if (form != null) confidence += 0.15;
-    if (expiry != null) confidence += 0.15;
+    if (candidateResult.name.isNotEmpty) confidence += 0.40;
+    if (candidateResult.topScore >= 0.70) confidence += 0.20;
+    if (strength.isNotEmpty) confidence += 0.20;
+    if (form != null) confidence += 0.10;
+    if (expiry != null) confidence += 0.10;
     confidence = confidence.clamp(0.0, 1.0);
 
     return MedicineScanResult(
       rawText: rawText,
-      medicineName: medicineName,
+      medicineName: candidateResult.name,
       strength: strength,
       form: form,
       expiry: expiry,
       confidence: confidence,
-      candidateNames: alternativeCandidates,
+      candidateNames: candidateResult.candidates,
+      topMatchScore: candidateResult.topScore,
     );
   }
 
   /// Regex pattern matching common pharmaceutical strengths:
   /// Examples: 500mg, 500 mg, 250mg/5ml, 20mcg, 1000 IU, 0.5g, 10ml, 5%
   static final RegExp _strengthRegex = RegExp(
-    r'\b(\d+(?:\.\d+)?\s*(?:mg(?:\s*\/\s*\d*(?:\.\d+)?\s*m[lL])?|mcg|µg|g|m[lL]|IU|%))\b',
+    r'\b(\d+(?:\.\d+)?\s*(?:mg(?:\s*\/\s*\d*(?:\.\d+)?\s*m[lL])?|mcg|µg|g|m[lL]|IU|%))(?=\s|$|[^\w%])',
     caseSensitive: false,
   );
 
-  static String _extractStrength(String text) {
+  /// Public strength extractor for testing and processing.
+  static String extractStrength(String text) {
     final match = _strengthRegex.firstMatch(text);
     if (match != null) {
       return match.group(1)!.replaceAll(RegExp(r'\s+'), '');
@@ -139,7 +154,7 @@ class MedicineScanService {
     return '';
   }
 
-  /// Pharmaceutical dosage forms
+  /// Pharmaceutical dosage forms map.
   static const Map<String, String> _formKeywords = {
     'tablet': 'Tablet',
     'tablets': 'Tablet',
@@ -162,7 +177,8 @@ class MedicineScanService {
     'lotion': 'Lotion',
   };
 
-  static String? _extractForm(String text) {
+  /// Public form extractor.
+  static String? extractForm(String text) {
     final lower = text.toLowerCase();
     for (final entry in _formKeywords.entries) {
       final reg = RegExp(r'\b' + RegExp.escape(entry.key) + r'\b', caseSensitive: false);
@@ -183,7 +199,8 @@ class MedicineScanService {
     r'\b(0[1-9]|1[0-2])[\/\-](20\d{2}|\d{2})\b',
   );
 
-  static String? _extractExpiry(String text) {
+  /// Public expiry date extractor.
+  static String? extractExpiry(String text) {
     final prefixMatch = _expiryWithPrefixRegex.firstMatch(text);
     if (prefixMatch != null && prefixMatch.group(1) != null) {
       return prefixMatch.group(1)!.trim();
@@ -195,6 +212,34 @@ class MedicineScanService {
     }
 
     return null;
+  }
+
+  /// Checks if an expiry date string is already expired compared to current date.
+  static bool isDateExpired(String expiryText) {
+    try {
+      final clean = expiryText.trim();
+      final parts = clean.split(RegExp(r'[\/\-\.]'));
+      if (parts.length == 2) {
+        final month = int.tryParse(parts[0]);
+        var year = int.tryParse(parts[1]);
+        if (month != null && year != null) {
+          if (year < 100) year += 2000;
+          final now = DateTime.now();
+          if (year < now.year) return true;
+          if (year == now.year && month < now.month) return true;
+        }
+      } else if (parts.length == 3) {
+        var year = int.tryParse(parts[2]);
+        final month = int.tryParse(parts[1]);
+        if (year != null && month != null) {
+          if (year < 100) year += 2000;
+          final now = DateTime.now();
+          if (year < now.year) return true;
+          if (year == now.year && month < now.month) return true;
+        }
+      }
+    } catch (_) {}
+    return false;
   }
 
   /// Words and phrases commonly found on medicine packaging that are NOT medicine names.
@@ -210,83 +255,143 @@ class MedicineScanService {
     'dosage', 'as directed', 'by physician', 'physician', 'doctor',
     'manufactured', 'marketed', 'mkt', 'mfd by', 'mkt by', 'ltd', 'pvt', 'inc',
     'pharma', 'pharmaceuticals', 'laboratories', 'warning', 'caution',
-    'schedule h', 'schedule g', 'schedule x', 'net contents', 'contents',
+    'schedule h', 'schedule h1', 'schedule g', 'schedule x', 'net contents', 'contents',
     'for oral use', 'shake well', 'composition', 'contains', 'generic',
     'protect from light', 'protect from moisture', 'temperature',
+    'store in a cool place', 'store in a cool', 'cool place', 'dry place',
+    'keep out of reach', 'store at', 'keep tightly closed',
   };
 
-  /// Extracts candidate names and ranks them based on text height and visual prominence.
-  static List<String> _extractNameCandidates(
+  /// Extracts name candidates by combining catalog matching with visual OCR prominence.
+  static _CandidateResult _extractNameAndCandidates(
     List<_LineCandidate> lines, {
-    required String strength,
-    required String? form,
+    required String rawText,
   }) {
-    final List<MapEntry<String, double>> scoredCandidates = [];
+    // 1. First, find best raw OCR line candidate based on height and position
+    final rawLineCandidates = _extractRawOcrCandidates(lines);
+    final bestRawLine = rawLineCandidates.isNotEmpty ? rawLineCandidates.first : '';
+
+    // 2. Tokenize and bigram match against DrugCatalogService
+    final Map<String, double> catalogScores = {};
+
+    for (final line in lines) {
+      // Strip noise words
+      var cleaned = line.text;
+      cleaned = cleaned.replaceAll(_strengthRegex, ' ');
+      cleaned = cleaned.replaceAll(RegExp(r'[^a-zA-Z\s]'), ' ');
+
+      final tokens = cleaned
+          .split(RegExp(r'\s+'))
+          .map((w) => w.trim())
+          .where((w) => w.length >= 3 && !_isNoiseWord(w.toLowerCase()))
+          .toList();
+
+      // Check single tokens
+      for (final token in tokens) {
+        final matches = DrugCatalogService.search(token, limit: 3);
+        for (final m in matches) {
+          if (!catalogScores.containsKey(m.name) || catalogScores[m.name]! < m.score) {
+            catalogScores[m.name] = m.score;
+          }
+        }
+      }
+
+      // Check bigrams
+      for (int i = 0; i < tokens.length - 1; i++) {
+        final bigram = '${tokens[i]} ${tokens[i + 1]}';
+        final matches = DrugCatalogService.search(bigram, limit: 3);
+        for (final m in matches) {
+          if (!catalogScores.containsKey(m.name) || catalogScores[m.name]! < m.score) {
+            catalogScores[m.name] = m.score;
+          }
+        }
+      }
+    }
+
+    // Sort catalog matches
+    final sortedCatalog = catalogScores.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final top3Catalog = sortedCatalog.take(3).map((e) => e.key).toList();
+    final double topScore = sortedCatalog.isNotEmpty ? sortedCatalog.first.value : 0.0;
+
+    // Build candidate list: top 3 catalog matches plus best raw OCR line
+    final List<String> candidateNames = [];
+    for (final cat in top3Catalog) {
+      if (!candidateNames.contains(cat)) {
+        candidateNames.add(cat);
+      }
+    }
+    if (bestRawLine.isNotEmpty && !candidateNames.any((c) => c.toLowerCase() == bestRawLine.toLowerCase())) {
+      candidateNames.add(bestRawLine);
+    }
+
+    // Determine default medicine name:
+    // If top catalog match is strong (>= 0.70), use it; otherwise prefer best raw OCR line
+    String pickedName;
+    if (topScore >= 0.70 && top3Catalog.isNotEmpty) {
+      pickedName = top3Catalog.first;
+    } else if (bestRawLine.isNotEmpty) {
+      pickedName = bestRawLine;
+    } else if (top3Catalog.isNotEmpty) {
+      pickedName = top3Catalog.first;
+    } else {
+      pickedName = '';
+    }
+
+    return _CandidateResult(
+      name: pickedName,
+      candidates: candidateNames,
+      topScore: topScore,
+    );
+  }
+
+  static bool _isNoiseWord(String w) {
+    return _blacklistWords.contains(w);
+  }
+
+  static List<String> _extractRawOcrCandidates(List<_LineCandidate> lines) {
+    final List<MapEntry<String, double>> scored = [];
     final seen = <String>{};
 
     for (int i = 0; i < lines.length; i++) {
       final line = lines[i];
-      var candidate = line.text;
-
-      // Clean leading and trailing punctuation and whitespace
-      candidate = candidate.replaceAll(RegExp(r'^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$'), '').trim();
-
+      var candidate = line.text.replaceAll(RegExp(r'^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$'), '').trim();
       if (candidate.length < 3 || candidate.length > 50) continue;
 
       final lower = candidate.toLowerCase();
-
-      // Check against blacklist
-      bool isBlacklisted = false;
-      for (final black in _blacklistWords) {
-        if (lower == black ||
-            lower.startsWith('$black ') ||
-            lower.startsWith('$black:') ||
-            lower.startsWith('$black-')) {
-          isBlacklisted = true;
+      bool blacklisted = false;
+      for (final b in _blacklistWords) {
+        if (lower == b || lower.startsWith('$b ') || lower.startsWith('$b:') || lower.startsWith('$b-')) {
+          blacklisted = true;
           break;
         }
       }
-      if (isBlacklisted) continue;
+      if (blacklisted) continue;
 
-      // Clean out strength / form suffix from line to get the root brand/medicine name
-      // e.g. "Amoxicillin 500mg Tablets" -> "Amoxicillin"
-      var cleanedName = candidate;
-      cleanedName = cleanedName.replaceAll(_strengthRegex, '');
-      cleanedName = cleanedName.replaceAll(
+      var cleaned = candidate.replaceAll(_strengthRegex, '');
+      cleaned = cleaned.replaceAll(
         RegExp(r'\b(tablets?|capsules?|syrup|oral suspension|injection|drops?|cream|ointment|ip|bp|usp)\b', caseSensitive: false),
         '',
       );
-      cleanedName = cleanedName.replaceAll(RegExp(r'[^a-zA-Z0-9\s\-]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+      cleaned = cleaned.replaceAll(RegExp(r'[^a-zA-Z0-9\s\-]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 
-      if (cleanedName.length < 3) continue;
-      if (RegExp(r'^\d+$').hasMatch(cleanedName)) continue; // Pure numbers
+      if (cleaned.length < 3 || RegExp(r'^\d+$').hasMatch(cleaned)) continue;
 
-      final normalizedKey = cleanedName.toLowerCase();
-      if (seen.contains(normalizedKey)) continue;
-      seen.add(normalizedKey);
+      final norm = cleaned.toLowerCase();
+      if (seen.contains(norm)) continue;
+      seen.add(norm);
 
-      // Scoring heuristic:
-      // - Larger bounding box height gets higher score (more prominent packaging title)
-      // - Earlier position in OCR stream gets modest bonus
-      // - Purely alphabetic gets bonus
-      double score = line.rect.height;
-      if (score <= 0) score = 16.0;
-
-      // Position penalty (first lines are often headers/brand names)
+      double score = line.rect.height <= 0 ? 16.0 : line.rect.height;
       score += (lines.length - i) * 1.5;
+      final alphaCount = cleaned.runes.where((r) => (r >= 65 && r <= 90) || (r >= 97 && r <= 122)).length;
+      score *= (0.5 + 0.5 * (alphaCount / cleaned.length));
 
-      // Alphabetic bonus
-      final alphaCount = cleanedName.runes.where((r) => (r >= 65 && r <= 90) || (r >= 97 && r <= 122)).length;
-      final alphaRatio = alphaCount / cleanedName.length;
-      score *= (0.5 + 0.5 * alphaRatio);
-
-      // Prefer capitalized/title-case names
-      scoredCandidates.add(MapEntry(_capitalize(cleanedName), score));
+      scored.add(MapEntry(_capitalize(cleaned), score));
     }
 
-    scoredCandidates.sort((a, b) => b.value.compareTo(a.value));
-
-    return scoredCandidates.map((e) => e.key).toList();
+    scored.sort((a, b) => b.value.compareTo(a.value));
+    return scored.map((e) => e.key).toList();
   }
 
   static String _capitalize(String s) {
@@ -298,8 +403,6 @@ class MedicineScanService {
   }
 
   /// Optional backend extraction hook.
-  /// If [useBackendAi] is enabled, sends base64 image data to backend for extraction.
-  /// Silently returns null on any error so caller falls back to on-device OCR.
   static Future<MedicineScanResult?> _tryBackendExtraction(File image) async {
     try {
       final bytes = await image.readAsBytes();
@@ -338,9 +441,7 @@ class MedicineScanService {
           candidateNames: candidates,
         );
       }
-    } catch (_) {
-      // Backend unavailable or timed out; fallback to local OCR
-    }
+    } catch (_) {}
     return null;
   }
 }
@@ -350,4 +451,12 @@ class _LineCandidate {
   final Rect rect;
 
   _LineCandidate({required this.text, required this.rect});
+}
+
+class _CandidateResult {
+  final String name;
+  final List<String> candidates;
+  final double topScore;
+
+  _CandidateResult({required this.name, required this.candidates, required this.topScore});
 }

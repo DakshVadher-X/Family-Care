@@ -19,6 +19,7 @@ import 'package:familycare/services/medicine_service.dart';
 import 'package:familycare/services/appointment_service.dart';
 import 'package:familycare/services/record_service.dart';
 import 'package:familycare/services/vitals_service.dart';
+import 'package:familycare/services/drug_catalog_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized(); 
@@ -26,6 +27,7 @@ void main() async {
   await SeniorModeService.init();
   await LanguageService.init();
   await SettingsService.init();
+  await DrugCatalogService.init();
   await AuthService.migrateLegacyDataIfNeeded();
   await AuthService.isLoggedIn();
   await NotificationService.init();
