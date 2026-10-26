@@ -5,6 +5,15 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:familycare/core/network/api_client.dart';
 import 'package:familycare/core/network/api_endpoints.dart';
 import 'package:familycare/models/user_model.dart';
+import 'package:familycare/services/family_service.dart';
+import 'package:familycare/services/medicine_service.dart';
+import 'package:familycare/services/appointment_service.dart';
+import 'package:familycare/services/record_service.dart';
+import 'package:familycare/services/vitals_service.dart';
+import 'package:familycare/services/activity_service.dart';
+import 'package:familycare/services/family_chat_service.dart';
+import 'package:familycare/services/support_ticket_service.dart';
+import 'package:familycare/services/sync_queue_service.dart';
 
 class AuthException implements Exception {
   final String message;
@@ -28,18 +37,29 @@ class AuthService {
   static const String _keyRememberMe = 'fc_auth_remember_me';
   static const String _keyLastLogin = 'fc_auth_last_login';
   static const String _keyBiometrics = 'fc_auth_biometrics_enabled';
+  static const String _keyLinkedMemberId = 'fc_auth_linked_member_id';
+  static const String _keyAssignedMemberIds = 'fc_auth_assigned_member_ids';
 
   /// Reactive notifier for the currently authenticated user
   static final ValueNotifier<UserModel> currentUserNotifier =
       ValueNotifier<UserModel>(const UserModel(
-    id: 'usr-active',
-    name: 'Sarah Johnson',
+    id: 'usr-guest',
+    name: 'Sarah Johnson (Guest Admin)',
     email: 'sarah.johnson@familycare.health',
     role: 'FAMILY_ADMIN',
   ));
 
   /// Direct getter for the currently authenticated user
   static UserModel get currentUser => currentUserNotifier.value;
+
+  /// Whether current session is in guest demo mode
+  static bool get isGuest =>
+      currentUser.id == 'usr-guest' || currentUser.id.isEmpty;
+
+  /// Storage prefix for user data namespacing (A1)
+  static String get storagePrefix =>
+      isGuest ? 'guest_' : 'u_${currentUser.id}_';
+
 
   static String formatNameFromEmail(String email) {
     if (!email.contains('@')) return 'Family Member';
@@ -91,6 +111,75 @@ class AuthService {
     }
   }
 
+  /// Migrate any existing un-prefixed data once into the 'guest_' namespace (A2)
+  static Future<void> migrateLegacyDataIfNeeded() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      const legacyKeys = [
+        'fc_family_members_v1',
+        'fc_medicines_v1',
+        'fc_adherence_history',
+        'fc_last_rollover_date',
+        'fc_appointments_v1',
+        'fc_records_v1',
+        'fc_vitals_v1',
+        'fc_activities_v1',
+        'familycare_family_chat_messages',
+        'fc_support_tickets_v1',
+        'fc_pending_sync_queue',
+        'fc_seeded_v1',
+      ];
+      for (final key in legacyKeys) {
+        if (prefs.containsKey(key)) {
+          final val = prefs.get(key);
+          final newKey = 'guest_$key';
+          if (!prefs.containsKey(newKey)) {
+            if (val is String) {
+              await prefs.setString(newKey, val);
+            } else if (val is bool) {
+              await prefs.setBool(newKey, val);
+            } else if (val is int) {
+              await prefs.setInt(newKey, val);
+            } else if (val is double) {
+              await prefs.setDouble(newKey, val);
+            } else if (val is List<String>) {
+              await prefs.setStringList(newKey, val);
+            }
+          }
+          await prefs.remove(key);
+        }
+      }
+    } catch (e) {
+      debugPrint('AuthService: migration error $e');
+    }
+  }
+
+  /// Reload all services for the currently signed-in user's namespace (A1)
+  static Future<void> reloadAllUserData() async {
+    await SyncQueueService.init();
+    await ActivityService.init();
+    await FamilyService.init();
+    await MedicineService.init();
+    await AppointmentService.init();
+    await RecordService.init();
+    await VitalsService.init();
+    await FamilyChatService.init();
+    await SupportTicketService.init();
+  }
+
+  /// Clear all in-memory lists on sign-out (A1)
+  static void clearAllUserData() {
+    SyncQueueService.clearMemory();
+    ActivityService.clearMemory();
+    FamilyService.clearMemory();
+    MedicineService.clearMemory();
+    AppointmentService.clearMemory();
+    RecordService.clearMemory();
+    VitalsService.clearMemory();
+    FamilyChatService.clearMemory();
+    SupportTicketService.clearMemory();
+  }
+
   /// Securely save session details
   static Future<void> saveSession({
     required String email,
@@ -99,6 +188,8 @@ class AuthService {
     String? role,
     bool rememberMe = true,
     String? token,
+    String? linkedMemberId,
+    List<String>? assignedMemberIds,
   }) async {
     final prefs = await SharedPreferences.getInstance();
 
@@ -122,6 +213,18 @@ class AuthService {
       DateTime.now().toIso8601String(),
     );
 
+    if (linkedMemberId != null) {
+      await prefs.setString(_keyLinkedMemberId, linkedMemberId);
+    } else {
+      await prefs.remove(_keyLinkedMemberId);
+    }
+
+    if (assignedMemberIds != null && assignedMemberIds.isNotEmpty) {
+      await prefs.setStringList(_keyAssignedMemberIds, assignedMemberIds);
+    } else {
+      await prefs.remove(_keyAssignedMemberIds);
+    }
+
     // Persist session token in FlutterSecureStorage and clear from SharedPreferences
     try {
       await _secureStorage.write(key: _keySecureSessionToken, value: sessionToken);
@@ -136,7 +239,12 @@ class AuthService {
       email: email,
       role: userRole,
       sessionToken: sessionToken,
+      linkedMemberId: linkedMemberId,
+      assignedMemberIds: assignedMemberIds ?? const [],
     );
+
+    // Load newly active user's namespaced dataset
+    await reloadAllUserData();
   }
 
   /// Retrieve stored user profile information as Map
@@ -148,6 +256,7 @@ class AuthService {
       'email': prefs.getString(_keyUserEmail),
       'name': prefs.getString(_keyUserName),
       'role': prefs.getString(_keyUserRole),
+      'linkedMemberId': prefs.getString(_keyLinkedMemberId),
       'sessionToken': token,
     };
   }
@@ -156,11 +265,14 @@ class AuthService {
   static Future<UserModel> getUserModel() async {
     final prefs = await SharedPreferences.getInstance();
     final token = await getSessionToken();
+    final assigned = prefs.getStringList(_keyAssignedMemberIds) ?? const [];
     return UserModel(
       id: prefs.getString(_keyUserId) ?? 'usr-active',
       name: prefs.getString(_keyUserName) ?? 'Sarah Johnson',
       email: prefs.getString(_keyUserEmail) ?? 'sarah.johnson@familycare.health',
       role: prefs.getString(_keyUserRole) ?? 'FAMILY_ADMIN',
+      linkedMemberId: prefs.getString(_keyLinkedMemberId),
+      assignedMemberIds: assigned,
       sessionToken: token,
     );
   }
@@ -196,7 +308,7 @@ class AuthService {
     final result = await ApiClient.requestDetailed(
       ApiEndpoints.login,
       method: 'POST',
-      body: {'email': email, 'password': password, 'role': role},
+      body: {'email': email, 'password': password},
     );
 
     if (result.isNetworkError) {
@@ -237,29 +349,40 @@ class AuthService {
         (data is Map ? data['id']?.toString() : null) ??
         'usr-${DateTime.now().millisecondsSinceEpoch}';
     final userName = userMap?['name']?.toString() ?? formatNameFromEmail(email);
+    final userRole = userMap?['role']?.toString() ??
+        (data is Map ? data['role']?.toString() : null) ??
+        role;
+    final linkedMemberId = userMap?['linkedMemberId']?.toString();
+    final assignedMemberIds = (userMap?['assignedMemberIds'] is List)
+        ? (userMap!['assignedMemberIds'] as List).map((e) => e.toString()).toList()
+        : <String>[];
 
     await saveSession(
       id: userId,
       email: email,
       name: userName,
-      role: role,
+      role: userRole,
       rememberMe: rememberMe,
       token: token,
+      linkedMemberId: linkedMemberId,
+      assignedMemberIds: assignedMemberIds,
     );
     return true;
   }
 
-  /// Attempt Register with Spring Boot backend, validating tokens
+  /// Attempt Register with Spring Boot backend, validating tokens.
+  /// Any newly registered account becomes FAMILY_ADMIN of their new family (A5).
   static Future<bool> register({
     required String name,
     required String email,
     required String password,
     String role = 'FAMILY_ADMIN',
   }) async {
+    const adminRole = 'FAMILY_ADMIN';
     final result = await ApiClient.requestDetailed(
       ApiEndpoints.register,
       method: 'POST',
-      body: {'fullName': name, 'email': email, 'password': password, 'role': role},
+      body: {'fullName': name, 'email': email, 'password': password, 'role': adminRole},
     );
 
     if (result.isNetworkError) {
@@ -272,7 +395,7 @@ class AuthService {
       await saveSession(
         email: email,
         name: name,
-        role: role,
+        role: adminRole,
         rememberMe: true,
       );
       return true;
@@ -304,7 +427,7 @@ class AuthService {
       id: userId,
       email: email,
       name: name,
-      role: role,
+      role: adminRole,
       rememberMe: true,
       token: token,
     );
@@ -322,7 +445,7 @@ class AuthService {
     );
   }
 
-  /// Clear session
+  /// Clear session and flush in-memory lists (A1)
   static Future<void> clearSession() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keyIsLoggedIn);
@@ -331,6 +454,8 @@ class AuthService {
     await prefs.remove(_keyUserName);
     await prefs.remove(_keyUserRole);
     await prefs.remove(_keyLastLogin);
+    await prefs.remove(_keyLinkedMemberId);
+    await prefs.remove(_keyAssignedMemberIds);
 
     try {
       await _secureStorage.delete(key: _keySecureSessionToken);
@@ -344,6 +469,9 @@ class AuthService {
       await prefs.remove(_keyRememberMe);
     }
 
+    // Clear active in-memory lists from memory
+    clearAllUserData();
+
     currentUserNotifier.value = const UserModel(
       id: 'usr-guest',
       name: 'Family Member',
@@ -352,3 +480,4 @@ class AuthService {
     );
   }
 }
+

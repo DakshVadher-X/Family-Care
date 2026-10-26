@@ -18,6 +18,7 @@ import 'package:familycare/services/activity_service.dart';
 import 'package:familycare/models/user_model.dart';
 import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/language_service.dart';
+import 'package:familycare/services/permission_service.dart';
 import 'package:familycare/screens/tabs/vitals_tab.dart';
 
 class DashboardTab extends StatefulWidget {
@@ -58,6 +59,19 @@ class _DashboardTabState extends State<DashboardTab> {
         return 'slot_night'.tr;
       default:
         return slot;
+    }
+  }
+
+  String _formatRoleName(String role) {
+    switch (role) {
+      case 'FAMILY_ADMIN':
+        return 'role_admin'.tr;
+      case 'CAREGIVER':
+        return 'role_caregiver'.tr;
+      case 'FAMILY_MEMBER':
+        return 'role_family'.tr;
+      default:
+        return role;
     }
   }
 
@@ -158,7 +172,7 @@ class _DashboardTabState extends State<DashboardTab> {
                           const Icon(Icons.shield_rounded, color: AppColors.secondaryTeal, size: 14),
                           const SizedBox(width: 4),
                           Text(
-                            user.role.replaceAll('_', ' '),
+                            _formatRoleName(user.role),
                             style: const TextStyle(
                               color: AppColors.secondaryTeal,
                               fontSize: 12,
@@ -209,6 +223,55 @@ class _DashboardTabState extends State<DashboardTab> {
           ValueListenableBuilder<List<MedicineModel>>(
             valueListenable: MedicineService.medicinesNotifier,
             builder: (context, meds, _) {
+              if (meds.isEmpty) {
+                return Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: isDark ? Colors.white10 : AppColors.lightBorder),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryBlue.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.medication_outlined, size: 36, color: AppColors.primaryBlue),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'empty_today_title'.tr,
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textColor),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Add prescriptions to manage schedules and dose reminders.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: subtextColor),
+                      ),
+                      const SizedBox(height: 18),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primaryBlue,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                        ),
+                        onPressed: _showAddMedicineDialog,
+                        icon: const Icon(Icons.add, size: 18),
+                        label: Text('empty_today_btn'.tr),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
               final memberMeds = (_selectedMemberFilter == 'All' || _selectedMemberFilter == 'All Family')
                   ? meds
                   : MedicineService.getMedicinesForMember(_selectedMemberFilter);
@@ -461,7 +524,19 @@ class _DashboardTabState extends State<DashboardTab> {
                             color: med.isTaken ? AppColors.secondaryTeal : subtextColor,
                             size: 28,
                           ),
-                          onPressed: () => MedicineService.toggleMedicine(med.id),
+                          onPressed: () {
+                            if (!PermissionService.can(AppAction.markDose, memberId: med.memberId)) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('admin_only_notice'.tr),
+                                  backgroundColor: AppColors.danger,
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                              return;
+                            }
+                            MedicineService.toggleMedicine(med.id);
+                          },
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -985,6 +1060,17 @@ class _DashboardTabState extends State<DashboardTab> {
 
 
   void _showAddMedicineDialog() {
+    if (!PermissionService.can(AppAction.editMedicine)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('admin_only_notice'.tr),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
     final nameCtrl = TextEditingController();
     final dosageCtrl = TextEditingController();
     String selectedSlot = 'Morning';

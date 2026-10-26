@@ -12,6 +12,7 @@ import 'package:familycare/services/support_ticket_service.dart';
 import 'package:familycare/services/settings_service.dart';
 import 'package:familycare/services/notification_service.dart';
 import 'package:familycare/services/sync_queue_service.dart';
+import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/activity_service.dart';
 import 'package:familycare/services/family_service.dart';
 import 'package:familycare/services/medicine_service.dart';
@@ -25,6 +26,8 @@ void main() async {
   await SeniorModeService.init();
   await LanguageService.init();
   await SettingsService.init();
+  await AuthService.migrateLegacyDataIfNeeded();
+  await AuthService.isLoggedIn();
   await NotificationService.init();
   await SyncQueueService.init();
   await ActivityService.init();

@@ -7,6 +7,7 @@ import 'package:familycare/services/family_service.dart';
 import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/widgets/family_chat_modal.dart';
 import 'package:familycare/services/language_service.dart';
+import 'package:familycare/services/permission_service.dart';
 
 class FamilyTab extends StatefulWidget {
   const FamilyTab({super.key});
@@ -19,7 +20,18 @@ class _FamilyTabState extends State<FamilyTab> {
   void _openFamilyChat(BuildContext context, [String? targetMember]) {
     FamilyChatModal.show(context, targetMember: targetMember);
   }
+
   void _showAddMemberDialog() {
+    if (!PermissionService.can(AppAction.manageMembers)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('admin_only_notice'.tr),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     final nameCtrl = TextEditingController();
     final ageCtrl = TextEditingController();
     final allergyCtrl = TextEditingController();
@@ -142,6 +154,16 @@ class _FamilyTabState extends State<FamilyTab> {
   }
 
   void _showAssignCaregiverDialog(FamilyMemberModel member) {
+    if (!PermissionService.can(AppAction.manageRoles)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('admin_only_notice'.tr),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     String selectedCaregiver = 'Sarah Johnson (Admin)';
     showDialog(
       context: context,
@@ -198,6 +220,54 @@ class _FamilyTabState extends State<FamilyTab> {
     );
   }
 
+  void _showMemberSummaryDialog(BuildContext context, FamilyMemberModel member) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: member.color.withValues(alpha: 0.2),
+              child: Icon(member.icon, color: member.color, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Text(member.name, overflow: TextOverflow.ellipsis)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Relation: ${member.relation}', style: const TextStyle(fontSize: 14)),
+            const SizedBox(height: 4),
+            Text('Age: ${member.age}', style: const TextStyle(fontSize: 14)),
+            const SizedBox(height: 8),
+            Text('Status: ${member.status}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppColors.secondaryTeal)),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Text(
+                'Full health records and medicine management are private to this member and family admin.',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
 
   void _showCallingOptionsModal(BuildContext context, FamilyMemberModel member) {
     DeviceUtils.hapticLight();
@@ -461,6 +531,54 @@ class _FamilyTabState extends State<FamilyTab> {
             ValueListenableBuilder<List<FamilyMemberModel>>(
               valueListenable: FamilyService.membersNotifier,
               builder: (context, members, _) {
+                if (members.isEmpty) {
+                  return Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+                    decoration: BoxDecoration(
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: isDark ? Colors.white10 : AppColors.lightBorder),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppColors.secondaryTeal.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.people_outline_rounded, size: 40, color: AppColors.secondaryTeal),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          'empty_family_title'.tr,
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textColor),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Add your family members to organize their medicines, records, and appointments.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 13, color: subtextColor),
+                        ),
+                        const SizedBox(height: 20),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.secondaryTeal,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                          ),
+                          onPressed: _showAddMemberDialog,
+                          icon: const Icon(Icons.person_add_rounded, size: 18),
+                          label: Text('empty_family_btn'.tr),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
                 return ListView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
@@ -470,6 +588,10 @@ class _FamilyTabState extends State<FamilyTab> {
                     return GestureDetector(
                       onTap: () {
                         DeviceUtils.hapticLight();
+                        if (!PermissionService.can(AppAction.viewMember, memberId: member.id)) {
+                          _showMemberSummaryDialog(context, member);
+                          return;
+                        }
                         Navigator.push(
                           context,
                           MaterialPageRoute(

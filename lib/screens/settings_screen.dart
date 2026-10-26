@@ -16,6 +16,9 @@ import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/widgets/help_support_modal.dart';
 import 'package:familycare/widgets/language_selector_modal.dart';
 import 'package:familycare/widgets/offline_vault_sheet.dart';
+import 'package:familycare/services/permission_service.dart';
+import 'package:familycare/services/invite_service.dart';
+import 'package:familycare/services/family_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -44,6 +47,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _alarmSound = SettingsService.soundHapticsEnabled;
       _currentApiUrl = ApiClient.baseUrl;
     });
+  }
+
+  String _formatRoleName(String role) {
+    switch (role) {
+      case 'FAMILY_ADMIN':
+        return 'role_admin'.tr;
+      case 'CAREGIVER':
+        return 'role_caregiver'.tr;
+      case 'FAMILY_MEMBER':
+        return 'role_family'.tr;
+      default:
+        return role;
+    }
   }
 
   void _showApiConfigDialog() {
@@ -285,7 +301,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           const SizedBox(height: 6),
                           StatusChip(
-                            label: user.role.replaceAll('_', ' '),
+                            label: _formatRoleName(user.role),
                             color: AppColors.secondaryTeal,
                             fontSize: 12,
                           ),
@@ -347,20 +363,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    if (PermissionService.can(AppAction.changeBackend)) ...[
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: _showApiConfigDialog,
+                          icon: const Icon(Icons.settings_ethernet_rounded, size: 14),
+                          label: const Text('Configure Backend API', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                         ),
-                        onPressed: _showApiConfigDialog,
-                        icon: const Icon(Icons.settings_ethernet_rounded, size: 14),
-                        label: const Text('Configure Backend API', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               );
@@ -639,7 +657,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
 
-          const SizedBox(height: 32),
+          const SizedBox(height: 24),
+
+          // Section: Family Access (Admin only) (A8)
+          if (PermissionService.can(AppAction.manageRoles)) ...[
+            _buildSectionHeader('family_access'.tr, textColor),
+            const SizedBox(height: 10),
+            _FamilyAccessCard(
+              cardColor: cardColor,
+              textColor: textColor,
+              subtextColor: subtextColor,
+              isDark: isDark,
+            ),
+            const SizedBox(height: 24),
+          ],
 
           // Log Out Button
           SizedBox(
@@ -669,6 +700,299 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Text(
       title,
       style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: textColor.withValues(alpha: 0.8), letterSpacing: 0.5),
+    );
+  }
+}
+
+class _FamilyAccessCard extends StatefulWidget {
+  final Color cardColor;
+  final Color textColor;
+  final Color subtextColor;
+  final bool isDark;
+
+  const _FamilyAccessCard({
+    required this.cardColor,
+    required this.textColor,
+    required this.subtextColor,
+    required this.isDark,
+  });
+
+  @override
+  State<_FamilyAccessCard> createState() => _FamilyAccessCardState();
+}
+
+class _FamilyAccessCardState extends State<_FamilyAccessCard> {
+  List<Map<String, dynamic>> _invites = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInvites();
+  }
+
+  Future<void> _loadInvites() async {
+    final list = await InviteService.getLocalInvites();
+    if (mounted) {
+      setState(() {
+        _invites = list;
+        _loading = false;
+      });
+    }
+  }
+
+  void _showGenerateInviteModal() {
+    String selectedRole = 'CAREGIVER';
+    final selectedMemberIds = <String>{};
+    final members = FamilyService.currentMembers;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: widget.cardColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 20,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'generate_invite_btn'.tr,
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: widget.textColor),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedRole,
+                  decoration: const InputDecoration(labelText: 'Role for Invite'),
+                  items: const [
+                    DropdownMenuItem(value: 'CAREGIVER', child: Text('Assigned Caregiver')),
+                    DropdownMenuItem(value: 'FAMILY_MEMBER', child: Text('Family Member')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) setModalState(() => selectedRole = val);
+                  },
+                ),
+                const SizedBox(height: 14),
+                if (selectedRole == 'CAREGIVER') ...[
+                  Text(
+                    'assigned_members'.tr,
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: widget.textColor),
+                  ),
+                  const SizedBox(height: 6),
+                  if (members.isEmpty)
+                    Text('No family profiles created yet.', style: TextStyle(color: widget.subtextColor, fontSize: 12))
+                  else
+                    ...members.map((m) {
+                      final isAssigned = selectedMemberIds.contains(m.id);
+                      return CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: Text(m.name, style: TextStyle(color: widget.textColor)),
+                        subtitle: Text(m.relation, style: TextStyle(color: widget.subtextColor, fontSize: 11)),
+                        value: isAssigned,
+                        onChanged: (val) {
+                          setModalState(() {
+                            if (val == true) {
+                              selectedMemberIds.add(m.id);
+                            } else {
+                              selectedMemberIds.remove(m.id);
+                            }
+                          });
+                        },
+                      );
+                    }),
+                  const SizedBox(height: 14),
+                ],
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primaryBlue,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    Navigator.pop(ctx);
+                    try {
+                      final res = await InviteService.generateInvite(
+                        role: selectedRole,
+                        memberIds: selectedMemberIds.toList(),
+                      );
+                      await _loadInvites();
+                      if (mounted) {
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text('Invite code generated: ${res['code']}'),
+                            backgroundColor: AppColors.success,
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      await _loadInvites();
+                      if (mounted) {
+                        final msg = e is InviteException ? e.message : e.toString();
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(msg),
+                            backgroundColor: AppColors.danger,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    }
+                  },
+                  child: Text('generate_invite_btn'.tr),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: widget.cardColor,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: widget.isDark ? Colors.white10 : AppColors.lightBorder),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'active_invites'.tr,
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: widget.textColor),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'local_invite_notice'.tr,
+                        style: TextStyle(fontSize: 11, color: widget.subtextColor),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.secondaryTeal,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: _showGenerateInviteModal,
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('Invite', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (_loading)
+              const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()))
+            else if (_invites.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Center(
+                  child: Text(
+                    'no_active_invites'.tr,
+                    style: TextStyle(fontSize: 13, color: widget.subtextColor),
+                  ),
+                ),
+              )
+            else
+              ..._invites.map((inv) {
+                final code = inv['code']?.toString() ?? '------';
+                final role = inv['role']?.toString() ?? 'FAMILY_MEMBER';
+                final members = (inv['memberIds'] is List) ? (inv['memberIds'] as List).length : 0;
+                final isLocal = inv['isLocalOnly'] == true;
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: widget.isDark ? Colors.white.withValues(alpha: 0.05) : Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryBlue.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          code,
+                          style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1.5, color: AppColors.primaryBlue),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              role == 'CAREGIVER' ? 'Caregiver ($members assigned)' : 'Family Member',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: widget.textColor),
+                            ),
+                            if (isLocal)
+                              Text('Local only (server offline)', style: TextStyle(fontSize: 10, color: widget.subtextColor)),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger, size: 20),
+                        tooltip: 'revoke'.tr,
+                        onPressed: () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          await InviteService.revokeInvite(code);
+                          await _loadInvites();
+                          if (mounted) {
+                            messenger.showSnackBar(
+                              SnackBar(content: Text('Revoked invite $code')),
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
     );
   }
 }

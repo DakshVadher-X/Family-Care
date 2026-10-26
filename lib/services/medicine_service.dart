@@ -6,6 +6,8 @@ import 'package:familycare/core/network/api_client.dart';
 import 'package:familycare/core/network/api_endpoints.dart';
 import 'package:familycare/core/utils/device_utils.dart';
 import 'package:familycare/models/medicine_model.dart';
+import 'package:familycare/services/auth_service.dart';
+import 'package:familycare/services/family_service.dart';
 import 'package:familycare/services/mock_data.dart';
 import 'package:familycare/services/activity_service.dart';
 import 'package:familycare/services/notification_service.dart';
@@ -13,19 +15,42 @@ import 'package:familycare/core/constants/app_config.dart';
 import 'package:familycare/services/sync_queue_service.dart';
 
 class MedicineService {
-  static const String _keyMedicines = 'fc_medicines_v1';
-  static const String _keyAdherenceHistory = 'fc_adherence_history';
-  static const String _keyLastRolloverDate = 'fc_last_rollover_date';
-  static const String _keySeeded = 'fc_seeded_v1';
+  static String get _keyMedicines => '${AuthService.storagePrefix}fc_medicines_v1';
+  static String get _keyAdherenceHistory => '${AuthService.storagePrefix}fc_adherence_history';
+  static String get _keyLastRolloverDate => '${AuthService.storagePrefix}fc_last_rollover_date';
+  static String get _keySeeded => '${AuthService.storagePrefix}fc_seeded_v1';
 
   static final List<MedicineModel> _medicines = [];
   static final ValueNotifier<List<MedicineModel>> medicinesNotifier =
       ValueNotifier<List<MedicineModel>>(List.unmodifiable(_medicines));
 
-  static List<MedicineModel> get currentMedicines => List.unmodifiable(_medicines);
+  /// Filtered list of medicines (Caregivers see only assigned members' meds)
+  static List<MedicineModel> get currentMedicines {
+    final user = AuthService.currentUser;
+    if (user.role == 'CAREGIVER') {
+      final assignedNames = FamilyService.currentMembers.map((m) => m.name.toLowerCase()).toList();
+      return List.unmodifiable(
+        _medicines.where((m) => assignedNames.any((n) => m.forWhom.toLowerCase().contains(n))).toList(),
+      );
+    }
+    return List.unmodifiable(_medicines);
+  }
 
-  static int get totalDoses => _medicines.length;
-  static int get takenDoses => _medicines.where((m) => m.isTaken).length;
+  /// Raw full medicine list
+  static List<MedicineModel> get rawAllMedicines => List.unmodifiable(_medicines);
+
+  /// Clear in-memory cache on sign-out
+  static void clearMemory() {
+    _medicines.clear();
+    medicinesNotifier.value = List.unmodifiable(_medicines);
+  }
+
+  static void _updateNotifier() {
+    medicinesNotifier.value = currentMedicines;
+  }
+
+  static int get totalDoses => currentMedicines.length;
+  static int get takenDoses => currentMedicines.where((m) => m.isTaken).length;
   static double get adherenceRate =>
       totalDoses == 0 ? 0.0 : (takenDoses / totalDoses).clamp(0.0, 1.0);
 
@@ -34,20 +59,21 @@ class MedicineService {
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     final isSeeded = prefs.getBool(_keySeeded) ?? false;
+    final isGuest = AuthService.isGuest;
 
+    _medicines.clear();
     if (!isSeeded) {
-      if (AppConfig.kSeedDemoData) {
-        _medicines.clear();
+      if (isGuest && AppConfig.kSeedDemoData) {
         _medicines.addAll(MockDataStore.getInitialMedicines());
         await _persist();
       }
+      await prefs.setBool(_keySeeded, true);
     } else {
       final jsonStr = prefs.getString(_keyMedicines);
       if (jsonStr != null && jsonStr.isNotEmpty) {
         try {
           final decoded = jsonDecode(jsonStr);
           if (decoded is List) {
-            _medicines.clear();
             for (final item in decoded) {
               if (item is Map<String, dynamic>) {
                 _medicines.add(MedicineModel.fromJson(item));
@@ -55,17 +81,17 @@ class MedicineService {
             }
           }
         } catch (_) {
-          _medicines.clear();
-          _medicines.addAll(MockDataStore.getInitialMedicines());
+          if (isGuest && AppConfig.kSeedDemoData) {
+            _medicines.addAll(MockDataStore.getInitialMedicines());
+          }
         }
-      } else if (AppConfig.kSeedDemoData) {
-        _medicines.clear();
+      } else if (isGuest && AppConfig.kSeedDemoData) {
         _medicines.addAll(MockDataStore.getInitialMedicines());
         await _persist();
       }
     }
 
-    medicinesNotifier.value = List.unmodifiable(_medicines);
+    _updateNotifier();
     await rolloverIfNewDay();
     await NotificationService.rescheduleAll();
   }
@@ -77,6 +103,7 @@ class MedicineService {
       await prefs.setString(_keyMedicines, jsonStr);
     } catch (_) {}
   }
+
 
   /// Daily rollover logic:
   /// If a medicine has isTaken == true and takenOn != today, reset isTaken to false.
@@ -184,14 +211,14 @@ class MedicineService {
         remainingStock: newRemaining,
         takenOn: newTakenOn,
       );
-      medicinesNotifier.value = List.unmodifiable(_medicines);
+      _updateNotifier();
       await _persist();
 
       // Log household activity
       ActivityService.logActivity(
         title: newIsTaken ? 'Dose Taken' : 'Dose Reset',
         description: '${med.name} (${med.dosage}) marked as ${newIsTaken ? "TAKEN" : "PENDING"} for ${med.forWhom}. Stock: $newRemaining',
-        actorName: 'Household Caregiver',
+        actorName: AuthService.currentUser.name,
         targetMember: med.forWhom,
         type: 'MEDICINE',
       );
@@ -216,13 +243,13 @@ class MedicineService {
         remainingStock: newRemaining,
         totalStock: newRemaining > med.totalStock ? newRemaining : med.totalStock,
       );
-      medicinesNotifier.value = List.unmodifiable(_medicines);
+      _updateNotifier();
       await _persist();
 
       ActivityService.logActivity(
         title: 'Stock Updated Manually',
         description: 'Stock updated manually: +$refillQuantity tablets for ${med.name}. New balance: $newRemaining pills.',
-        actorName: 'Household Caregiver',
+        actorName: AuthService.currentUser.name,
         targetMember: med.forWhom,
         type: 'MEDICINE',
       );
@@ -232,14 +259,14 @@ class MedicineService {
   /// Add new medication and schedule reminder
   static Future<bool> addMedicine(MedicineModel newMed) async {
     _medicines.add(newMed);
-    medicinesNotifier.value = List.unmodifiable(_medicines);
+    _updateNotifier();
     await _persist();
     await NotificationService.scheduleMedicine(newMed);
 
     ActivityService.logActivity(
       title: 'New Medication Added',
       description: '${newMed.name} (${newMed.dosage}) added to ${newMed.slot} schedule for ${newMed.forWhom}',
-      actorName: 'Caregiver Admin',
+      actorName: AuthService.currentUser.name,
       targetMember: newMed.forWhom,
       type: 'MEDICINE',
     );
@@ -265,19 +292,20 @@ class MedicineService {
     final index = _medicines.indexWhere((m) => m.id == id);
     if (index != -1) {
       final med = _medicines.removeAt(index);
-      medicinesNotifier.value = List.unmodifiable(_medicines);
+      _updateNotifier();
       await _persist();
       await NotificationService.cancelMedicine(id);
 
       ActivityService.logActivity(
         title: 'Medication Removed',
         description: '${med.name} removed from schedule for ${med.forWhom}',
-        actorName: 'Caregiver Admin',
+        actorName: AuthService.currentUser.name,
         targetMember: med.forWhom,
         type: 'MEDICINE',
       );
     }
   }
+
 
   /// Get medicines for a specific member
   static List<MedicineModel> getMedicinesForMember(String memberName) {

@@ -4,9 +4,11 @@ class ApiEndpoints {
   static const String register = '/api/auth/register';
   static const String health = '/api/health';
 
-  // Family Members
+  // Family Members & Invites
   static const String familyMembers = '/api/family-members';
   static const String addFamilyMember = '/api/family-members/add';
+  static const String familyInvite = '/api/family/invite';
+  static const String familyJoin = '/api/family/join';
 
   // Medicines
   static const String medicines = '/api/medicines';

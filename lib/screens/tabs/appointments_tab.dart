@@ -7,6 +7,7 @@ import 'package:familycare/services/family_service.dart';
 import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/services/language_service.dart';
 import 'package:familycare/services/notification_service.dart';
+import 'package:familycare/services/permission_service.dart';
 
 class AppointmentsTab extends StatefulWidget {
   const AppointmentsTab({super.key});
@@ -47,6 +48,16 @@ class _AppointmentsTabState extends State<AppointmentsTab> with SingleTickerProv
 
   Future<void> _rescheduleAppointment(BuildContext context, AppointmentModel apt) async {
     DeviceUtils.hapticLight();
+    if (!PermissionService.can(AppAction.editAppointments)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('admin_only_notice'.tr),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     final now = DateTime.now();
     final initialDate = (apt.scheduledAt != null && apt.scheduledAt!.isAfter(now))
         ? apt.scheduledAt!
@@ -102,6 +113,16 @@ class _AppointmentsTabState extends State<AppointmentsTab> with SingleTickerProv
   }
 
   void _showBookConsultationSheet() {
+    if (!PermissionService.can(AppAction.editAppointments)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('admin_only_notice'.tr),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     final doctorCtrl = TextEditingController(text: 'Dr. Sarah Lin');
     final addressCtrl = TextEditingController(text: 'Metropolitan Medical Tower, Suite 105');
     String specialty = 'General Medicine';
@@ -680,13 +701,46 @@ class _AppointmentsTabState extends State<AppointmentsTab> with SingleTickerProv
 
         if (list.isEmpty) {
           return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.calendar_today_rounded, size: 48, color: subtextColor.withValues(alpha: 0.4)),
-                const SizedBox(height: 12),
-                Text('No $status consultations', style: TextStyle(fontSize: 14, color: subtextColor)),
-              ],
+            child: Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryBlue.withValues(alpha: 0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.calendar_month_outlined, size: 40, color: AppColors.primaryBlue),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'empty_apts_title'.tr,
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textColor),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    status == 'UPCOMING'
+                        ? 'No upcoming specialist visits or doctor consults scheduled.'
+                        : 'No $status consultations recorded.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13, color: subtextColor),
+                  ),
+                  const SizedBox(height: 20),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primaryBlue,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    ),
+                    onPressed: _showBookConsultationSheet,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: Text('empty_apts_btn'.tr),
+                  ),
+                ],
+              ),
             ),
           );
         }

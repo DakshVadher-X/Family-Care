@@ -4,15 +4,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:familycare/core/network/api_client.dart';
 import 'package:familycare/core/network/api_endpoints.dart';
 import 'package:familycare/models/support_ticket_model.dart';
+import 'package:familycare/services/auth_service.dart';
 
 class SupportTicketService {
-  static const String _keyStorage = 'fc_support_tickets_v1';
+  static String get _keyStorage => '${AuthService.storagePrefix}fc_support_tickets_v1';
   static final ValueNotifier<List<SupportTicketModel>> ticketsNotifier =
       ValueNotifier<List<SupportTicketModel>>([]);
 
   static List<SupportTicketModel> get currentTickets => ticketsNotifier.value;
 
+  /// Clear in-memory cache on sign-out
+  static void clearMemory() {
+    ticketsNotifier.value = [];
+  }
+
   static Future<void> init() async {
+    ticketsNotifier.value = [];
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_keyStorage);
@@ -21,8 +28,8 @@ class SupportTicketService {
         ticketsNotifier.value = decoded
             .map((item) => SupportTicketModel.fromJson(item as Map<String, dynamic>))
             .toList();
-      } else {
-        // Pre-populate with initial demonstration tickets
+      } else if (AuthService.isGuest) {
+        // Pre-populate with initial demonstration tickets in guest mode only
         ticketsNotifier.value = [
           SupportTicketModel(
             id: 'ticket-101',
@@ -50,6 +57,7 @@ class SupportTicketService {
         await _persist();
       }
     } catch (_) {}
+
 
     // Synchronize with Spring Boot Backend if online
     syncWithBackend();

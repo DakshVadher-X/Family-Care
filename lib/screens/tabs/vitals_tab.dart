@@ -6,6 +6,8 @@ import 'package:familycare/services/family_service.dart';
 import 'package:familycare/services/medicine_service.dart';
 import 'package:familycare/models/family_member_model.dart';
 import 'package:familycare/widgets/status_chip.dart';
+import 'package:familycare/services/language_service.dart';
+import 'package:familycare/services/permission_service.dart';
 
 class VitalsTab extends StatefulWidget {
   final String? initialMemberFilter;
@@ -51,6 +53,16 @@ class _VitalsTabState extends State<VitalsTab> {
   }
 
   void _showLogVitalDialog() {
+    if (!PermissionService.can(AppAction.logVitals)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('admin_only_notice'.tr),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     final sysCtrl = TextEditingController(text: '120');
     final diaCtrl = TextEditingController(text: '80');
     final glucCtrl = TextEditingController(text: '95');
@@ -1340,11 +1352,19 @@ class _VitalsTabState extends State<VitalsTab> {
                       children: [
                         Icon(Icons.monitor_heart_outlined, size: 48, color: subtextColor),
                         const SizedBox(height: 10),
-                        Text('No health metrics logged yet for $_selectedMember', style: TextStyle(color: subtextColor)),
-                        const SizedBox(height: 8),
-                        ElevatedButton(
+                        Text('empty_vitals_title'.tr, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: textColor)),
+                        const SizedBox(height: 4),
+                        Text('No metrics logged yet for $_selectedMember', style: TextStyle(fontSize: 12, color: subtextColor)),
+                        const SizedBox(height: 14),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primaryBlue,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
                           onPressed: _showLogVitalDialog,
-                          child: const Text('Log First Metric'),
+                          icon: const Icon(Icons.add, size: 16),
+                          label: Text('empty_vitals_btn'.tr),
                         ),
                       ],
                     ),

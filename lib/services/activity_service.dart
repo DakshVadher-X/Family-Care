@@ -3,11 +3,12 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:familycare/core/constants/app_config.dart';
 import 'package:familycare/models/activity_log_model.dart';
+import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/mock_data.dart';
 
 class ActivityService {
-  static const String _keyActivities = 'fc_activities_v1';
-  static const String _keySeeded = 'fc_seeded_v1';
+  static String get _keyActivities => '${AuthService.storagePrefix}fc_activities_v1';
+  static String get _keySeeded => '${AuthService.storagePrefix}fc_seeded_v1';
   static const int _maxActivities = 200;
 
   static final ValueNotifier<List<ActivityLogModel>> activityNotifier =
@@ -15,15 +16,23 @@ class ActivityService {
 
   static List<ActivityLogModel> get allActivities => activityNotifier.value;
 
+  /// Clear in-memory cache on sign-out
+  static void clearMemory() {
+    activityNotifier.value = [];
+  }
+
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     final isSeeded = prefs.getBool(_keySeeded) ?? false;
+    final isGuest = AuthService.isGuest;
 
+    activityNotifier.value = [];
     if (!isSeeded) {
-      if (AppConfig.kSeedDemoData) {
+      if (isGuest && AppConfig.kSeedDemoData) {
         activityNotifier.value = List.from(MockDataStore.initialActivities);
         await _persist();
       }
+      await prefs.setBool(_keySeeded, true);
     } else {
       final jsonStr = prefs.getString(_keyActivities);
       if (jsonStr != null && jsonStr.isNotEmpty) {
@@ -39,9 +48,11 @@ class ActivityService {
             activityNotifier.value = list.take(_maxActivities).toList();
           }
         } catch (_) {
-          activityNotifier.value = List.from(MockDataStore.initialActivities);
+          if (isGuest && AppConfig.kSeedDemoData) {
+            activityNotifier.value = List.from(MockDataStore.initialActivities);
+          }
         }
-      } else if (AppConfig.kSeedDemoData) {
+      } else if (isGuest && AppConfig.kSeedDemoData) {
         activityNotifier.value = List.from(MockDataStore.initialActivities);
         await _persist();
       }
@@ -56,6 +67,7 @@ class ActivityService {
       await prefs.setString(_keyActivities, jsonStr);
     } catch (_) {}
   }
+
 
   static List<ActivityLogModel> getRecent({int limit = 5, String? memberFilter}) {
     var list = activityNotifier.value;

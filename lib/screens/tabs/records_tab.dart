@@ -12,6 +12,7 @@ import 'package:familycare/services/pin_security_service.dart';
 import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/widgets/ai_prescription_scanner_modal.dart';
 import 'package:familycare/services/language_service.dart';
+import 'package:familycare/services/permission_service.dart';
 
 class RecordsTab extends StatefulWidget {
   const RecordsTab({super.key});
@@ -49,6 +50,16 @@ class _RecordsTabState extends State<RecordsTab> {
   }
 
   void _showUploadModal() {
+    if (!PermissionService.can(AppAction.uploadRecord)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('admin_only_notice'.tr),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     final titleCtrl = TextEditingController();
     String category = 'Lab Reports';
     String memberTarget = 'Grandma Rose';
@@ -850,6 +861,16 @@ class _RecordsTabState extends State<RecordsTab> {
   }
 
   void _confirmDeleteRecord(HealthRecordModel record) {
+    if (!PermissionService.can(AppAction.deleteRecord)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('admin_only_notice'.tr),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     showDialog(
       context: context,
       builder: (ctx) {
@@ -1105,17 +1126,50 @@ class _RecordsTabState extends State<RecordsTab> {
 
               // Records List
               if (records.isEmpty)
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.folder_open_rounded, size: 48, color: subtextColor.withValues(alpha: 0.4)),
-                        const SizedBox(height: 12),
-                        Text('No records in $_selectedCategory', style: TextStyle(fontSize: 14, color: subtextColor)),
-                      ],
-                    ),
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 24),
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: isDark ? Colors.white10 : AppColors.lightBorder),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryBlue.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.folder_open_rounded, size: 40, color: AppColors.primaryBlue),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'empty_records_title'.tr,
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textColor),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Store prescriptions, lab results, discharge summaries, and vaccine cards securely.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: subtextColor),
+                      ),
+                      const SizedBox(height: 20),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.secondaryTeal,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                        ),
+                        onPressed: _showUploadModal,
+                        icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+                        label: Text('empty_records_btn'.tr),
+                      ),
+                    ],
                   ),
                 )
               else
@@ -1135,7 +1189,23 @@ class _RecordsTabState extends State<RecordsTab> {
                           : (isImg ? Icons.image_rounded : Icons.description_rounded));
 
                   return GestureDetector(
-                    onTap: () => _openRecordWithBiometricCheck(rec),
+                    onTap: () {
+                      final memberId = FamilyService.currentMembers
+                          .where((m) => m.name.toLowerCase() == rec.memberName.toLowerCase())
+                          .firstOrNull
+                          ?.id;
+                      if (!PermissionService.can(AppAction.viewRecords, memberId: memberId)) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('admin_only_notice'.tr),
+                            backgroundColor: AppColors.danger,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                        return;
+                      }
+                      _openRecordWithBiometricCheck(rec);
+                    },
                     child: Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.all(14),

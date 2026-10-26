@@ -5,36 +5,62 @@ import 'package:familycare/core/constants/app_config.dart';
 import 'package:familycare/core/network/api_client.dart';
 import 'package:familycare/core/network/api_endpoints.dart';
 import 'package:familycare/models/appointment_model.dart';
+import 'package:familycare/services/auth_service.dart';
+import 'package:familycare/services/family_service.dart';
 import 'package:familycare/services/mock_data.dart';
 import 'package:familycare/services/sync_queue_service.dart';
 
 class AppointmentService {
-  static const String _keyAppointments = 'fc_appointments_v1';
-  static const String _keySeeded = 'fc_seeded_v1';
+  static String get _keyAppointments => '${AuthService.storagePrefix}fc_appointments_v1';
+  static String get _keySeeded => '${AuthService.storagePrefix}fc_seeded_v1';
 
   static final List<AppointmentModel> _appointments = [];
   static final ValueNotifier<List<AppointmentModel>> appointmentsNotifier =
       ValueNotifier<List<AppointmentModel>>(List.unmodifiable(_appointments));
 
-  static List<AppointmentModel> get currentAppointments => List.unmodifiable(_appointments);
+  /// Filtered consultations (Caregivers see only assigned members)
+  static List<AppointmentModel> get currentAppointments {
+    final user = AuthService.currentUser;
+    if (user.role == 'CAREGIVER') {
+      final assignedNames = FamilyService.currentMembers.map((m) => m.name.toLowerCase()).toList();
+      return List.unmodifiable(
+        _appointments.where((a) => assignedNames.any((n) => a.memberTarget.toLowerCase().contains(n))).toList(),
+      );
+    }
+    return List.unmodifiable(_appointments);
+  }
+
+  /// Raw full appointments list
+  static List<AppointmentModel> get rawAllAppointments => List.unmodifiable(_appointments);
+
+  /// Clear in-memory cache on sign-out
+  static void clearMemory() {
+    _appointments.clear();
+    appointmentsNotifier.value = List.unmodifiable(_appointments);
+  }
+
+  static void _updateNotifier() {
+    appointmentsNotifier.value = currentAppointments;
+  }
 
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     final isSeeded = prefs.getBool(_keySeeded) ?? false;
+    final isGuest = AuthService.isGuest;
 
+    _appointments.clear();
     if (!isSeeded) {
-      if (AppConfig.kSeedDemoData) {
-        _appointments.clear();
+      if (isGuest && AppConfig.kSeedDemoData) {
         _appointments.addAll(MockDataStore.getInitialAppointments());
         await _persist();
       }
+      await prefs.setBool(_keySeeded, true);
     } else {
       final jsonStr = prefs.getString(_keyAppointments);
       if (jsonStr != null && jsonStr.isNotEmpty) {
         try {
           final decoded = jsonDecode(jsonStr);
           if (decoded is List) {
-            _appointments.clear();
             for (final item in decoded) {
               if (item is Map<String, dynamic>) {
                 _appointments.add(AppointmentModel.fromJson(item));
@@ -42,17 +68,17 @@ class AppointmentService {
             }
           }
         } catch (_) {
-          _appointments.clear();
-          _appointments.addAll(MockDataStore.getInitialAppointments());
+          if (isGuest && AppConfig.kSeedDemoData) {
+            _appointments.addAll(MockDataStore.getInitialAppointments());
+          }
         }
-      } else if (AppConfig.kSeedDemoData) {
-        _appointments.clear();
+      } else if (isGuest && AppConfig.kSeedDemoData) {
         _appointments.addAll(MockDataStore.getInitialAppointments());
         await _persist();
       }
     }
 
-    appointmentsNotifier.value = List.unmodifiable(_appointments);
+    _updateNotifier();
   }
 
   static Future<void> _persist() async {
@@ -62,6 +88,7 @@ class AppointmentService {
       await prefs.setString(_keyAppointments, jsonStr);
     } catch (_) {}
   }
+
 
   static Future<List<AppointmentModel>> fetchAppointments() async {
     final response = await ApiClient.request(ApiEndpoints.appointments);
@@ -86,7 +113,7 @@ class AppointmentService {
 
   static Future<bool> addAppointment(AppointmentModel apt) async {
     _appointments.insert(0, apt);
-    appointmentsNotifier.value = List.unmodifiable(_appointments);
+    _updateNotifier();
     await _persist();
 
     // Backend sync; queue if offline
@@ -109,7 +136,7 @@ class AppointmentService {
     final index = _appointments.indexWhere((a) => a.id == id);
     if (index != -1) {
       _appointments[index].status = 'CANCELLED';
-      appointmentsNotifier.value = List.unmodifiable(_appointments);
+      _updateNotifier();
       await _persist();
       return true;
     }
@@ -125,10 +152,11 @@ class AppointmentService {
         scheduledAt: newScheduledAt ?? old.scheduledAt,
         status: 'UPCOMING',
       );
-      appointmentsNotifier.value = List.unmodifiable(_appointments);
+      _updateNotifier();
       await _persist();
       return true;
     }
     return false;
   }
 }
+

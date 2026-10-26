@@ -5,27 +5,51 @@ import 'package:familycare/core/constants/app_config.dart';
 import 'package:familycare/core/network/api_client.dart';
 import 'package:familycare/core/network/api_endpoints.dart';
 import 'package:familycare/models/family_member_model.dart';
+import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/mock_data.dart';
 import 'package:familycare/services/sync_queue_service.dart';
 
 class FamilyService {
-  static const String _keyFamilyMembers = 'fc_family_members_v1';
-  static const String _keySeeded = 'fc_seeded_v1';
+  static String get _keyFamilyMembers => '${AuthService.storagePrefix}fc_family_members_v1';
+  static String get _keySeeded => '${AuthService.storagePrefix}fc_seeded_v1';
 
   static final List<FamilyMemberModel> _members = [];
   static final ValueNotifier<List<FamilyMemberModel>> membersNotifier =
       ValueNotifier<List<FamilyMemberModel>>(List.unmodifiable(_members));
 
-  static List<FamilyMemberModel> get currentMembers => List.unmodifiable(_members);
+  /// Filtered list based on role (Caregivers see ONLY assigned members)
+  static List<FamilyMemberModel> get currentMembers {
+    final user = AuthService.currentUser;
+    if (user.role == 'CAREGIVER') {
+      return List.unmodifiable(
+        _members.where((m) => user.assignedMemberIds.contains(m.id)).toList(),
+      );
+    }
+    return List.unmodifiable(_members);
+  }
+
+  /// All members in household regardless of role (for Admin management)
+  static List<FamilyMemberModel> get rawAllMembers => List.unmodifiable(_members);
+
+  /// Clear in-memory cache on sign-out
+  static void clearMemory() {
+    _members.clear();
+    membersNotifier.value = List.unmodifiable(_members);
+  }
+
+  static void _updateNotifier() {
+    membersNotifier.value = currentMembers;
+  }
 
   /// Initialize FamilyService from persistent storage or seed data
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     final isSeeded = prefs.getBool(_keySeeded) ?? false;
+    final isGuest = AuthService.isGuest;
 
+    _members.clear();
     if (!isSeeded) {
-      if (AppConfig.kSeedDemoData) {
-        _members.clear();
+      if (isGuest && AppConfig.kSeedDemoData) {
         _members.addAll(MockDataStore.getInitialFamilyMembers());
         await _persist();
       }
@@ -36,7 +60,6 @@ class FamilyService {
         try {
           final decoded = jsonDecode(jsonStr);
           if (decoded is List) {
-            _members.clear();
             for (final item in decoded) {
               if (item is Map<String, dynamic>) {
                 _members.add(FamilyMemberModel.fromJson(item));
@@ -44,17 +67,17 @@ class FamilyService {
             }
           }
         } catch (_) {
-          _members.clear();
-          _members.addAll(MockDataStore.getInitialFamilyMembers());
+          if (isGuest && AppConfig.kSeedDemoData) {
+            _members.addAll(MockDataStore.getInitialFamilyMembers());
+          }
         }
-      } else if (AppConfig.kSeedDemoData) {
-        _members.clear();
+      } else if (isGuest && AppConfig.kSeedDemoData) {
         _members.addAll(MockDataStore.getInitialFamilyMembers());
         await _persist();
       }
     }
 
-    membersNotifier.value = List.unmodifiable(_members);
+    _updateNotifier();
   }
 
   static Future<void> _persist() async {
@@ -64,6 +87,7 @@ class FamilyService {
       await prefs.setString(_keyFamilyMembers, jsonStr);
     } catch (_) {}
   }
+
 
   /// Fetch family members from backend or fallback to in-memory store
   static Future<List<FamilyMemberModel>> fetchMembers() async {
@@ -75,7 +99,7 @@ class FamilyService {
           _members.add(FamilyMemberModel.fromJson(item));
         }
       }
-      membersNotifier.value = List.unmodifiable(_members);
+      _updateNotifier();
       await _persist();
     }
     return currentMembers;
@@ -84,7 +108,7 @@ class FamilyService {
   /// Add a new family member
   static Future<bool> addMember(FamilyMemberModel newMember) async {
     _members.add(newMember);
-    membersNotifier.value = List.unmodifiable(_members);
+    _updateNotifier();
     await _persist();
 
     // Sync with backend; if unreachable, enqueue for offline sync
@@ -109,7 +133,7 @@ class FamilyService {
     final index = _members.indexWhere((m) => m.id == memberId);
     if (index != -1) {
       _members[index] = _members[index].copyWith(caregiver: caregiverName);
-      membersNotifier.value = List.unmodifiable(_members);
+      _updateNotifier();
       await _persist();
       return true;
     }
@@ -153,7 +177,7 @@ class FamilyService {
         todaySymptoms: symptoms ?? current.todaySymptoms,
         mealsChecked: meals ?? current.mealsChecked,
       );
-      membersNotifier.value = List.unmodifiable(_members);
+      _updateNotifier();
       _persist();
       return true;
     }
@@ -170,7 +194,7 @@ class FamilyService {
         trackerBandModel: hasBand ? (model ?? 'Fitbit Charge 6 (Senior Auto-Sync)') : null,
         lastSyncTime: hasBand ? 'Just now' : current.lastSyncTime,
       );
-      membersNotifier.value = List.unmodifiable(_members);
+      _updateNotifier();
       _persist();
       return true;
     }
@@ -186,10 +210,11 @@ class FamilyService {
         lastSyncTime: 'Just now',
         stepsToday: current.stepsToday + 120,
       );
-      membersNotifier.value = List.unmodifiable(_members);
+      _updateNotifier();
       _persist();
       return true;
     }
     return false;
   }
+
 }

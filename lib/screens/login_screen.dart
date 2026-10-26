@@ -5,6 +5,8 @@ import 'package:familycare/core/constants/app_colors.dart';
 import 'package:familycare/core/utils/device_utils.dart';
 import 'package:familycare/screens/home_screen.dart';
 import 'package:familycare/services/auth_service.dart';
+import 'package:familycare/services/invite_service.dart';
+import 'package:familycare/services/language_service.dart';
 import 'package:familycare/widgets/family_care_logo.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -27,13 +29,6 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
   bool _rememberMe = true;
   bool _isLoading = false;
-  String _selectedRole = 'FAMILY_ADMIN';
-
-  final List<Map<String, String>> _roles = [
-    {'id': 'FAMILY_ADMIN', 'label': 'Admin / Parent'},
-    {'id': 'FAMILY_MEMBER', 'label': 'Family Member'},
-    {'id': 'CAREGIVER', 'label': 'Assigned Caregiver'},
-  ];
 
   @override
   void initState() {
@@ -110,13 +105,12 @@ class _LoginScreenState extends State<LoginScreen> {
             name: name,
             email: email,
             password: _passwordController.text,
-            role: _selectedRole,
+            role: 'FAMILY_ADMIN',
           );
         } else {
           await AuthService.login(
             email: email,
             password: _passwordController.text,
-            role: _selectedRole,
             rememberMe: _rememberMe,
           );
         }
@@ -249,6 +243,115 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       }
     }
+  }
+
+  void _showJoinInviteDialog() {
+    final codeController = TextEditingController();
+    bool isJoining = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF131B2E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.only(
+            left: 24,
+            right: 24,
+            top: 24,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'join_family_title'.tr,
+                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white70),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'enter_invite_code'.tr,
+                style: const TextStyle(color: Colors.white60, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: codeController,
+                textCapitalization: TextCapitalization.characters,
+                style: const TextStyle(color: Colors.white, letterSpacing: 4, fontWeight: FontWeight.bold),
+                decoration: _buildInputDecoration('e.g. FC-9X2Y', Icons.vpn_key_outlined),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                height: 48,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primaryBlue,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: isJoining
+                      ? null
+                      : () async {
+                          final code = codeController.text.trim();
+                          if (code.isEmpty) return;
+                          setModalState(() => isJoining = true);
+                          final messenger = ScaffoldMessenger.of(context);
+                          final nav = Navigator.of(context);
+                          try {
+                            final res = await InviteService.joinWithCode(code);
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text('Joined successfully as ${res['role'] ?? 'Member'}!'),
+                                  backgroundColor: AppColors.success,
+                                ),
+                              );
+                              nav.pushReplacement(
+                                MaterialPageRoute(builder: (_) => const HomeScreen()),
+                              );
+                            }
+                          } catch (e) {
+                            if (mounted) {
+                              setModalState(() => isJoining = false);
+                              final msg = e is InviteException ? e.message : e.toString();
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(msg),
+                                  backgroundColor: AppColors.danger,
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          }
+                        },
+                  child: isJoining
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        )
+                      : Text('join_btn'.tr, style: const TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _handleGuestDemoLogin() async {
@@ -384,26 +487,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
 
                   const SizedBox(height: 22),
-
-                  // Role Selector
-                  const Text('Select Your Role', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 6),
-                  DropdownButtonFormField<String>(
-                    initialValue: _selectedRole,
-                    isExpanded: true,
-                    dropdownColor: const Color(0xFF131B2E),
-                    style: const TextStyle(color: Colors.white),
-                    decoration: _buildInputDecoration('', Icons.admin_panel_settings_outlined),
-                    items: _roles.map((r) {
-                      return DropdownMenuItem(
-                        value: r['id']!,
-                        child: Text(r['label']!, overflow: TextOverflow.ellipsis),
-                      );
-                    }).toList(),
-                    onChanged: (val) => setState(() => _selectedRole = val ?? 'FAMILY_ADMIN'),
-                  ),
-
-                  const SizedBox(height: 14),
 
                   // Name Field (if Sign Up)
                   if (_isSignUp) ...[
@@ -577,6 +660,18 @@ class _LoginScreenState extends State<LoginScreen> {
                     label: const Text(
                       'Explore as Guest • 1-Click Demo Mode',
                       style: TextStyle(color: AppColors.secondaryTeal, fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                  ),
+
+                  const SizedBox(height: 6),
+
+                  // Join with invite code button (A5)
+                  TextButton.icon(
+                    onPressed: _showJoinInviteDialog,
+                    icon: const Icon(Icons.group_add_outlined, color: AppColors.secondaryTeal, size: 18),
+                    label: Text(
+                      'join_invite_code'.tr,
+                      style: const TextStyle(color: AppColors.secondaryTeal, fontWeight: FontWeight.bold, fontSize: 13),
                     ),
                   ),
                 ],

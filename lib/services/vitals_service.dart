@@ -3,26 +3,35 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:familycare/core/constants/app_config.dart';
 import 'package:familycare/models/vitals_model.dart';
+import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/mock_data.dart';
 
 class VitalsService {
-  static const String _keyVitals = 'fc_vitals_v1';
-  static const String _keySeeded = 'fc_seeded_v1';
+  static String get _keyVitals => '${AuthService.storagePrefix}fc_vitals_v1';
+  static String get _keySeeded => '${AuthService.storagePrefix}fc_seeded_v1';
 
   static final ValueNotifier<List<VitalsModel>> vitalsNotifier =
       ValueNotifier<List<VitalsModel>>([]);
 
   static List<VitalsModel> get allVitals => vitalsNotifier.value;
 
+  /// Clear in-memory cache on sign-out
+  static void clearMemory() {
+    vitalsNotifier.value = [];
+  }
+
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     final isSeeded = prefs.getBool(_keySeeded) ?? false;
+    final isGuest = AuthService.isGuest;
 
+    vitalsNotifier.value = [];
     if (!isSeeded) {
-      if (AppConfig.kSeedDemoData) {
+      if (isGuest && AppConfig.kSeedDemoData) {
         vitalsNotifier.value = List.from(MockDataStore.initialVitals);
         await _persist();
       }
+      await prefs.setBool(_keySeeded, true);
     } else {
       final jsonStr = prefs.getString(_keyVitals);
       if (jsonStr != null && jsonStr.isNotEmpty) {
@@ -38,9 +47,11 @@ class VitalsService {
             vitalsNotifier.value = list;
           }
         } catch (_) {
-          vitalsNotifier.value = List.from(MockDataStore.initialVitals);
+          if (isGuest && AppConfig.kSeedDemoData) {
+            vitalsNotifier.value = List.from(MockDataStore.initialVitals);
+          }
         }
-      } else if (AppConfig.kSeedDemoData) {
+      } else if (isGuest && AppConfig.kSeedDemoData) {
         vitalsNotifier.value = List.from(MockDataStore.initialVitals);
         await _persist();
       }
@@ -54,6 +65,7 @@ class VitalsService {
       await prefs.setString(_keyVitals, jsonStr);
     } catch (_) {}
   }
+
 
   static List<VitalsModel> getByMember(String? memberName) {
     if (memberName == null || memberName == 'All' || memberName == 'All Family') {

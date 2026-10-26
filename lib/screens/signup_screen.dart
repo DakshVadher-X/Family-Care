@@ -19,18 +19,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _passwordController = TextEditingController();
   final _phoneController = TextEditingController();
   
-  String _selectedRole = 'Primary Caregiver';
   bool _obscurePassword = true;
   bool _agreeTerms = true;
   bool _isLoading = false;
-
-  final List<String> _familyRoles = [
-    'Primary Caregiver',
-    'Spouse / Partner',
-    'Son / Daughter',
-    'Senior Family Member',
-    'Legal Guardian',
-  ];
 
   void _handleSignUp() {
     if (_formKey.currentState!.validate()) {
@@ -54,7 +45,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
           await AuthService.saveSession(
             email: _emailController.text.trim(),
             name: _nameController.text.trim(),
-            role: _selectedRole,
+            role: 'FAMILY_ADMIN',
             rememberMe: true,
           );
 
@@ -138,32 +129,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   style: const TextStyle(color: Colors.white),
                   decoration: _buildInputDecoration('e.g. Dr. Sarah Johnson', Icons.person_outline_rounded),
                   validator: (val) => (val == null || val.isEmpty) ? 'Please enter your name' : null,
-                ),
-
-                const SizedBox(height: 18),
-
-                // Family Role Dropdown
-                const Text('Family Role', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedRole,
-                  isExpanded: true,
-                  dropdownColor: const Color(0xFF131B2E),
-                  style: const TextStyle(color: Colors.white),
-                  decoration: _buildInputDecoration('', Icons.family_restroom_rounded),
-                  items: _familyRoles.map((role) {
-                    return DropdownMenuItem(
-                      value: role,
-                      child: Text(role, overflow: TextOverflow.ellipsis),
-                    );
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() {
-                        _selectedRole = val;
-                      });
-                    }
-                  },
                 ),
 
                 const SizedBox(height: 18),

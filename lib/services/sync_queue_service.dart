@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:familycare/core/network/api_client.dart';
+import 'package:familycare/services/auth_service.dart';
 
 class PendingSyncItem {
   final String id;
@@ -42,20 +43,27 @@ class PendingSyncItem {
 }
 
 class SyncQueueService {
-  static const String _keyQueue = 'fc_pending_sync_queue';
+  static String get _keyQueue => '${AuthService.storagePrefix}fc_pending_sync_queue';
   static final List<PendingSyncItem> _queue = [];
   static final ValueNotifier<int> pendingCountNotifier = ValueNotifier<int>(0);
 
   static int get pendingCount => _queue.length;
 
+  /// Clear in-memory cache on sign-out
+  static void clearMemory() {
+    _queue.clear();
+    pendingCountNotifier.value = 0;
+  }
+
   static Future<void> init() async {
+    _queue.clear();
+    pendingCountNotifier.value = 0;
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_keyQueue);
       if (jsonStr != null && jsonStr.isNotEmpty) {
         final decoded = jsonDecode(jsonStr);
         if (decoded is List) {
-          _queue.clear();
           for (final item in decoded) {
             if (item is Map<String, dynamic>) {
               _queue.add(PendingSyncItem.fromJson(item));
@@ -66,6 +74,7 @@ class SyncQueueService {
       }
     } catch (_) {}
   }
+
 
   static Future<void> enqueue({
     required String endpoint,
