@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:familycare/core/constants/app_config.dart';
@@ -12,6 +11,7 @@ import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/family_service.dart';
 import 'package:familycare/services/mock_data.dart';
 import 'package:familycare/services/sync_queue_service.dart';
+import 'package:familycare/screens/record_viewer_screen.dart';
 
 class RecordService {
   static String get _keyRecords => '${AuthService.storagePrefix}fc_records_v1';
@@ -230,52 +230,13 @@ class RecordService {
     return record;
   }
 
-  /// Open real file with OpenFilex
+  /// Open real file with in-app RecordViewerScreen or system handler
   static Future<void> openRecord(BuildContext context, HealthRecordModel record) async {
-    if (record.localPath == null || record.localPath!.isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('File not available on this device (demo or unlinked record).'),
-            backgroundColor: Colors.orange,
-          ),
-        );
-      }
-      return;
-    }
-
-    final file = File(record.localPath!);
-    if (!await file.exists()) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('File not found in local device storage.'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
-      return;
-    }
-
-    try {
-      final result = await OpenFilex.open(record.localPath!);
-      if (result.type != ResultType.done && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not open file: ${result.message}'),
-            backgroundColor: Colors.orange,
-          ),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to open file: $e'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
+    if (context.mounted) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => RecordViewerScreen(record: record)),
+      );
     }
   }
 

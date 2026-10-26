@@ -8,7 +8,9 @@ import 'package:familycare/core/utils/device_utils.dart';
 import 'package:familycare/models/health_record_model.dart';
 import 'package:familycare/services/family_service.dart';
 import 'package:familycare/services/record_service.dart';
-import 'package:familycare/services/pin_security_service.dart';
+import 'package:familycare/services/vault_pin_service.dart';
+import 'package:familycare/screens/record_viewer_screen.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/widgets/ai_prescription_scanner_modal.dart';
 import 'package:familycare/services/language_service.dart';
@@ -50,7 +52,10 @@ class _RecordsTabState extends State<RecordsTab> {
   }
 
   void _showUploadModal() {
-    if (!PermissionService.can(AppAction.uploadRecord)) {
+    final allowedMembers = FamilyService.currentMembers
+        .where((m) => PermissionService.can(AppAction.uploadRecord, memberId: m.id))
+        .toList();
+    if (allowedMembers.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('admin_only_notice'.tr),
@@ -62,7 +67,7 @@ class _RecordsTabState extends State<RecordsTab> {
     }
     final titleCtrl = TextEditingController();
     String category = 'Lab Reports';
-    String memberTarget = 'Grandma Rose';
+    String memberTarget = allowedMembers.first.name;
 
     showModalBottomSheet(
       context: context,
@@ -170,10 +175,10 @@ class _RecordsTabState extends State<RecordsTab> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: memberTarget,
-                  items: FamilyService.currentMembers
+                  items: allowedMembers
                       .map((m) => DropdownMenuItem(value: m.name, child: Text(m.name)))
                       .toList(),
-                  onChanged: (val) => memberTarget = val ?? 'Grandma Rose',
+                  onChanged: (val) => memberTarget = val ?? memberTarget,
                   decoration: const InputDecoration(labelText: 'Family Member'),
                 ),
                 const SizedBox(height: 20),
@@ -459,43 +464,63 @@ class _RecordsTabState extends State<RecordsTab> {
     );
   }
 
-  void _openRecordWithBiometricCheck(HealthRecordModel record) async {
-    DeviceUtils.hapticLight();
-    if (record.fileType == 'PDF') {
-      await _verifyBiometricForPdfAccess(record);
-    } else {
-      _showRecordPreview(record);
+  Future<bool> _ensureGatedAccess() async {
+    if (HealthRecordGateService.isAuthenticated) {
+      return true;
     }
-  }
 
-  Future<void> _verifyBiometricForPdfAccess(HealthRecordModel record) async {
+    // 1. Try biometric / device credentials directly
+    try {
+      final auth = LocalAuthentication();
+      final canCheck = await auth.canCheckBiometrics || await auth.isDeviceSupported();
+      if (canCheck) {
+        final didAuth = await auth.authenticate(
+          localizedReason: 'Scan fingerprint or face to view clinical record',
+          options: const AuthenticationOptions(
+            biometricOnly: false,
+            stickyAuth: true,
+          ),
+        );
+        if (didAuth) {
+          HealthRecordGateService.markAuthenticated();
+          DeviceUtils.hapticSuccess();
+          return true;
+        }
+      }
+    } catch (_) {
+      // Biometrics failed or user chose fallback
+    }
+
+    if (!mounted) return false;
+
+    // 2. Fallback to Vault PIN
     final hasPin = await PinSecurityService.isPinCreated();
-    if (!mounted) return;
-
     if (!hasPin) {
-      _showPinSetupDialog(record);
-      return;
+      return await _promptPinSetup();
     }
 
     if (PinSecurityService.isLockedOut()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Vault locked. Please wait ${PinSecurityService.getRemainingLockSeconds()} seconds.'),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
-      return;
+      if (mounted) {
+        DeviceUtils.hapticHeavy();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Vault locked. Please wait ${PinSecurityService.getRemainingLockSeconds()} seconds.'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+      return false;
     }
 
-    _showPinUnlockDialog(record);
+    return await _promptPinUnlock();
   }
 
-  void _showPinSetupDialog(HealthRecordModel record) {
+  Future<bool> _promptPinSetup() async {
     final pin1Ctrl = TextEditingController();
     final pin2Ctrl = TextEditingController();
     String? errorText;
 
-    showDialog(
+    final result = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
@@ -553,11 +578,14 @@ class _RecordsTabState extends State<RecordsTab> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(ctx),
+                onPressed: () => Navigator.pop(ctx, false),
                 child: const Text('Cancel'),
               ),
               ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primaryBlue,
+                  foregroundColor: Colors.white,
+                ),
                 onPressed: () async {
                   final p1 = pin1Ctrl.text.trim();
                   final p2 = pin2Ctrl.text.trim();
@@ -571,14 +599,9 @@ class _RecordsTabState extends State<RecordsTab> {
                   }
 
                   await PinSecurityService.setupPin(p1);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  if (mounted) {
-                    DeviceUtils.hapticSuccess();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('PIN configured successfully.')),
-                    );
-                    _showRecordPreview(record);
-                  }
+                  HealthRecordGateService.markAuthenticated();
+                  DeviceUtils.hapticSuccess();
+                  if (ctx.mounted) Navigator.pop(ctx, true);
                 },
                 child: const Text('Set PIN'),
               ),
@@ -587,13 +610,14 @@ class _RecordsTabState extends State<RecordsTab> {
         },
       ),
     );
+    return result ?? false;
   }
 
-  void _showPinUnlockDialog(HealthRecordModel record) {
+  Future<bool> _promptPinUnlock() async {
     final pinCtrl = TextEditingController();
     String? errorText;
 
-    showDialog(
+    final result = await showDialog<bool>(
       context: context,
       builder: (bioCtx) => StatefulBuilder(
         builder: (bioCtx, setDialogState) {
@@ -628,9 +652,9 @@ class _RecordsTabState extends State<RecordsTab> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Accessing confidential PDF: "${record.title}". Authenticate with biometrics or PIN:',
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  const Text(
+                    'Authenticate with biometrics or your 4-digit PIN to access confidential records:',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
                   ),
                   const SizedBox(height: 16),
                   Center(
@@ -642,12 +666,16 @@ class _RecordsTabState extends State<RecordsTab> {
                           if (canCheck) {
                             final didAuth = await auth.authenticate(
                               localizedReason: 'Scan fingerprint or face to view clinical record',
+                              options: const AuthenticationOptions(
+                                biometricOnly: false,
+                                stickyAuth: true,
+                              ),
                             );
-                            if (didAuth && bioCtx.mounted) {
+                            if (didAuth) {
+                              HealthRecordGateService.markAuthenticated();
                               DeviceUtils.hapticSuccess();
-                              Navigator.pop(bioCtx);
-                              if (mounted) {
-                                _showRecordPreview(record);
+                              if (bioCtx.mounted) {
+                                Navigator.pop(bioCtx, true);
                               }
                             }
                           } else {
@@ -717,7 +745,7 @@ class _RecordsTabState extends State<RecordsTab> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(bioCtx),
+                onPressed: () => Navigator.pop(bioCtx, false),
                 child: const Text('Cancel'),
               ),
               ElevatedButton(
@@ -733,11 +761,9 @@ class _RecordsTabState extends State<RecordsTab> {
                   }
                   final result = await PinSecurityService.verifyPin(pin);
                   if (result.isSuccess) {
+                    HealthRecordGateService.markAuthenticated();
                     DeviceUtils.hapticSuccess();
-                    if (bioCtx.mounted) Navigator.pop(bioCtx);
-                    if (mounted) {
-                      _showRecordPreview(record);
-                    }
+                    if (bioCtx.mounted) Navigator.pop(bioCtx, true);
                   } else {
                     DeviceUtils.hapticHeavy();
                     setDialogState(() {
@@ -752,6 +778,58 @@ class _RecordsTabState extends State<RecordsTab> {
         },
       ),
     );
+    return result ?? false;
+  }
+
+  Future<void> _attachFileToExistingRecord(HealthRecordModel record) async {
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
+      );
+      if (files.isEmpty || files.first.path == null) return;
+
+      final sourcePath = files.first.path!;
+      final sourceFile = File(sourcePath);
+      if (!await sourceFile.exists()) return;
+
+      final bytes = await sourceFile.length();
+      final fileSize = RecordService.formatBytes(bytes);
+      final ext = sourcePath.contains('.') ? sourcePath.split('.').last.toUpperCase() : 'PDF';
+
+      final appDocDir = await getApplicationDocumentsDirectory();
+      final recordsDir = Directory('${appDocDir.path}/medical_records');
+      if (!await recordsDir.exists()) {
+        await recordsDir.create(recursive: true);
+      }
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = sourceFile.uri.pathSegments.last;
+      final destFile = File('${recordsDir.path}/rec_${timestamp}_$fileName');
+      await sourceFile.copy(destFile.path);
+
+      final updated = record.copyWith(
+        localPath: destFile.path,
+        fileSize: fileSize,
+        fileType: ext,
+      );
+      await RecordService.updateRecord(updated);
+
+      if (mounted) {
+        DeviceUtils.hapticSuccess();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('File attached successfully!'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to attach file: $e'), backgroundColor: AppColors.danger),
+        );
+      }
+    }
   }
 
   void _showEditRecordDialog(HealthRecordModel record) {
@@ -919,96 +997,236 @@ class _RecordsTabState extends State<RecordsTab> {
     );
   }
 
-  void _showRecordPreview(HealthRecordModel record) {
-    showDialog(
+  void _showRecordDetailSheet(HealthRecordModel record) {
+    final hasFile = record.localPath != null && record.localPath!.isNotEmpty;
+
+    showModalBottomSheet(
       context: context,
-      builder: (ctx) {
-        final isDark = Theme.of(ctx).brightness == Brightness.dark;
-        return AlertDialog(
-          backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Row(
-            children: [
-              const Icon(Icons.verified_user_rounded, color: AppColors.secondaryTeal),
-              const SizedBox(width: 8),
-              Expanded(child: Text(record.title, overflow: TextOverflow.ellipsis)),
-            ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        final isDark = Theme.of(sheetCtx).brightness == Brightness.dark;
+        final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
+        final textPrimary = isDark ? Colors.white : AppColors.textDark;
+        final textSecondary = isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+
+        return Container(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 16,
+            bottom: MediaQuery.of(sheetCtx).padding.bottom + 20,
           ),
-          content: Column(
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              StatusChip(label: record.category, color: AppColors.primaryBlue),
-              const SizedBox(height: 12),
-              Text('Patient: ${record.memberName}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              Text('Vault Date: ${record.date} • ${record.fileSize}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
               const SizedBox(height: 16),
+              // Category & Status Chips
+              Row(
+                children: [
+                  StatusChip(label: record.category, color: AppColors.primaryBlue),
+                  const SizedBox(width: 8),
+                  if (!hasFile)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.amber.withValues(alpha: 0.4)),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.info_outline_rounded, size: 13, color: Colors.amber),
+                          SizedBox(width: 4),
+                          Text('No file attached', style: TextStyle(fontSize: 11, color: Colors.amber, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppColors.secondaryTeal.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        record.fileType,
+                        style: const TextStyle(fontSize: 11, color: AppColors.secondaryTeal, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Title (allows up to 2 lines)
+              Text(
+                record.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Patient: ${record.memberName} • ${record.date} • ${record.fileSize}',
+                style: TextStyle(fontSize: 12, color: textSecondary),
+              ),
+              const SizedBox(height: 14),
+
+              // Doctor / Demo notes box
               Container(
+                width: double.infinity,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.05),
+                  color: isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.04),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white12),
+                  border: Border.all(color: isDark ? Colors.white12 : Colors.black12),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Clinical Findings & Doctor Audit:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    const Text(
+                      'Notes',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey),
+                    ),
                     const SizedBox(height: 6),
-                    Text(record.doctorNotes, style: const TextStyle(fontSize: 13, height: 1.4)),
+                    Text(
+                      record.doctorNotes.isNotEmpty ? record.doctorNotes : 'No additional clinical notes.',
+                      style: TextStyle(fontSize: 13, height: 1.4, color: textPrimary),
+                    ),
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
-              const Row(
+              const SizedBox(height: 18),
+
+              // Primary Action: Open (if file attached) OR Attach File (if no file attached)
+              if (hasFile)
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.secondaryTeal,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 20),
+                    label: const Text('Open Record', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    onPressed: () async {
+                      Navigator.pop(sheetCtx);
+                      final ok = await _ensureGatedAccess();
+                      if (ok && mounted) {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => RecordViewerScreen(record: record),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                )
+              else
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primaryBlue,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    icon: const Icon(Icons.attach_file_rounded, size: 20),
+                    label: const Text('Attach File', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    onPressed: () async {
+                      Navigator.pop(sheetCtx);
+                      await _attachFileToExistingRecord(record);
+                    },
+                  ),
+                ),
+              const SizedBox(height: 12),
+
+              // Secondary actions: Share, Edit, Delete (admin only)
+              Row(
                 children: [
-                  Icon(Icons.lock_rounded, size: 14, color: AppColors.secondaryTeal),
-                  SizedBox(width: 4),
-                  Text('Stored privately on this device', style: TextStyle(fontSize: 12, color: AppColors.secondaryTeal, fontWeight: FontWeight.bold)),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryBlue,
+                        side: const BorderSide(color: AppColors.primaryBlue),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                      icon: const Icon(Icons.share_outlined, size: 18),
+                      label: const Text('Share', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                      onPressed: () {
+                        Navigator.pop(sheetCtx);
+                        DeviceUtils.shareSummary(
+                          context,
+                          'Health Record: ${record.title} for ${record.memberName}. Notes: ${record.doctorNotes}',
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.secondaryTeal,
+                        side: const BorderSide(color: AppColors.secondaryTeal),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: const Text('Edit', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                      onPressed: () {
+                        Navigator.pop(sheetCtx);
+                        _showEditRecordDialog(record);
+                      },
+                    ),
+                  ),
+                  if (PermissionService.can(AppAction.deleteRecord)) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.danger,
+                          side: const BorderSide(color: AppColors.danger),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                        label: const Text('Delete', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                        onPressed: () {
+                          Navigator.pop(sheetCtx);
+                          _confirmDeleteRecord(record);
+                        },
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ],
           ),
-          actions: [
-            if (record.localPath != null && record.localPath!.isNotEmpty)
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(backgroundColor: AppColors.secondaryTeal, foregroundColor: Colors.white),
-                onPressed: () {
-                  RecordService.openRecord(context, record);
-                },
-                icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                label: const Text('Open File'),
-              ),
-            TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: AppColors.danger),
-              onPressed: () {
-                Navigator.pop(ctx);
-                _confirmDeleteRecord(record);
-              },
-              icon: const Icon(Icons.delete_outline_rounded, size: 16),
-              label: const Text('Delete'),
-            ),
-            TextButton.icon(
-              onPressed: () {
-                Navigator.pop(ctx);
-                _showEditRecordDialog(record);
-              },
-              icon: const Icon(Icons.edit_outlined, size: 16),
-              label: const Text('Edit'),
-            ),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryBlue, foregroundColor: Colors.white),
-              onPressed: () {
-                Navigator.pop(ctx);
-                DeviceUtils.shareSummary(
-                  context,
-                  'Health Record: ${record.title} for ${record.memberName}. Findings: ${record.doctorNotes}',
-                );
-              },
-              icon: const Icon(Icons.share_rounded, size: 16),
-              label: const Text('Share'),
-            ),
-          ],
         );
       },
     );
@@ -1204,7 +1422,7 @@ class _RecordsTabState extends State<RecordsTab> {
                         );
                         return;
                       }
-                      _openRecordWithBiometricCheck(rec);
+                      _showRecordDetailSheet(rec);
                     },
                     child: Container(
                       margin: const EdgeInsets.only(bottom: 12),
@@ -1250,7 +1468,17 @@ class _RecordsTabState extends State<RecordsTab> {
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                    if (isPdf) ...[
+                                    if (rec.localPath == null || rec.localPath!.isEmpty)
+                                      Container(
+                                        margin: const EdgeInsets.only(left: 6),
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: Colors.amber.withValues(alpha: 0.15),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: const Text('No file', style: TextStyle(fontSize: 10, color: Colors.amber, fontWeight: FontWeight.bold)),
+                                      )
+                                    else if (isPdf) ...[
                                       const SizedBox(width: 4),
                                       const Icon(Icons.fingerprint_rounded, size: 14, color: AppColors.secondaryTeal),
                                     ],
@@ -1272,10 +1500,10 @@ class _RecordsTabState extends State<RecordsTab> {
                           ),
                           IconButton(
                             icon: const Icon(Icons.remove_red_eye_outlined, size: 20),
-                            tooltip: isPdf ? 'Biometric Unlock & View' : 'Preview Document',
+                            tooltip: 'View Document',
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                            onPressed: () => _openRecordWithBiometricCheck(rec),
+                            onPressed: () => _showRecordDetailSheet(rec),
                           ),
                           PopupMenuButton<String>(
                             icon: const Icon(Icons.more_vert_rounded, size: 20),
@@ -1284,7 +1512,7 @@ class _RecordsTabState extends State<RecordsTab> {
                             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                             onSelected: (val) {
                               if (val == 'preview') {
-                                _openRecordWithBiometricCheck(rec);
+                                _showRecordDetailSheet(rec);
                               } else if (val == 'edit') {
                                 _showEditRecordDialog(rec);
                               } else if (val == 'share') {

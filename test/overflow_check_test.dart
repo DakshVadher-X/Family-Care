@@ -12,6 +12,7 @@ import 'package:familycare/services/senior_mode_service.dart';
 import 'package:familycare/services/family_service.dart';
 import 'package:familycare/widgets/qr_health_passport_modal.dart';
 import 'package:familycare/widgets/ai_prescription_scanner_modal.dart';
+import 'package:familycare/services/mock_data.dart';
 
 void main() {
   setUp(() {
@@ -124,7 +125,9 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final member = FamilyService.currentMembers.first;
+      final member = FamilyService.currentMembers.isNotEmpty
+          ? FamilyService.currentMembers.first
+          : MockDataStore.getInitialFamilyMembers().first;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(

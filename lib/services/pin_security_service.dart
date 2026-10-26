@@ -122,4 +122,10 @@ class PinSecurityService {
       );
     }
   }
+
+  /// Reset lockout state (useful for tests)
+  static void resetLockout() {
+    _failedAttempts = 0;
+    _lockedUntil = null;
+  }
 }
