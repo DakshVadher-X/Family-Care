@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FamilyCare (HealthSphere) — Smart Family Health Management</title>
+  
+  <!-- Pre-render Theme Check (Prevents Flash) -->
+  <script>
+    (function() {
+      const savedTheme = localStorage.getItem('fc_theme') || 'dark';
+      if (savedTheme === 'dark') {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
+    })();
+  </script>
+
+  <!-- Google Fonts: Plus Jakarta Sans & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Tailwind CSS CDN with Custom Color Config -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'Inter', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace']
+          },
+          colors: {
+            primary: {
+              DEFAULT: '#1769AA',
+              hover: '#0F5389',
+              soft: '#EBF4FA',
+              50: '#EBF4FA',
+              100: '#D2E7F4',
+              500: '#1769AA',
+              600: '#0F5389',
+              700: '#0B3E66'
+            },
+            teal: {
+              DEFAULT: '#18A999',
+              hover: '#128376',
+              soft: '#E6F7F5',
+              400: '#22d3bb',
+              500: '#18A999',
+              600: '#128376'
+            },
+            coral: '#FF6B6B',
+            gold: '#FFB703',
+            dark: {
+              bg: '#0A1120',
+              surface: '#0F1A2E',
+              elevated: '#152238',
+              border: '#1E293B'
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Custom Stylesheet & Print Media -->
+  <link rel="stylesheet" href="./css/styles.css">
+
+  <!-- Favicon SVG -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2318A999'><path d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'/></svg>">
+</head>
+<body class="bg-[#F5F9FC] dark:bg-[#0A1120] text-[#0F172A] dark:text-[#F8FAFC] antialiased min-h-screen selection:bg-[#18A999] selection:text-white transition-colors duration-200">
+  
+  <!-- Main Application Mounting Container -->
+  <div id="app" class="min-h-screen flex flex-col"></div>
+
+  <!-- Interactive Modals Mount Target -->
+  <div id="modal-root" class="relative z-50"></div>
+
+  <!-- Floating Toast Notifications Mount Target -->
+  <div id="toast-root" class="fixed bottom-6 right-6 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none *:pointer-events-auto"></div>
+
+  <!-- Main ES6 Application Script -->
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

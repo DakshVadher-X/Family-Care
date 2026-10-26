@@ -1,0 +1,164 @@
+/* ==========================================================================
+   FamilyCare Web Portal Stylesheet
+   Theme: Medical Blue (#1769AA), Vital Teal (#18A999), Health Surfaces
+   ========================================================================== */
+
+:root {
+  --primary-blue: #1769AA;
+  --primary-blue-hover: #0F5389;
+  --primary-blue-soft: #EBF4FA;
+  --secondary-teal: #18A999;
+  --secondary-teal-hover: #128376;
+  --secondary-teal-soft: #E6F7F5;
+  --coral-accent: #FF6B6B;
+  --warm-gold: #FFB703;
+  --light-bg: #F5F9FC;
+  --light-surface: #FFFFFF;
+  --light-border: #E2E8F0;
+  --light-text: #0F172A;
+  --light-muted: #64748B;
+  
+  --dark-bg: #0A1120;
+  --dark-surface: #0F1A2E;
+  --dark-surface-elevated: #152238;
+  --dark-border: #1E293B;
+  --dark-text: #F8FAFC;
+  --dark-muted: #94A3B8;
+}
+
+/* Global Font & Smooth Reset */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  transition: background-color 0.25s ease, color 0.25s ease;
+  overflow-x: hidden;
+}
+
+/* Glassmorphism helpers */
+.glass-panel {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.dark .glass-panel {
+  background-color: rgba(15, 26, 46, 0.75);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.glass-panel {
+  background-color: rgba(255, 255, 255, 0.85);
+  border-color: rgba(226, 232, 240, 0.8);
+}
+
+/* 3D Mobile Phone Mockup */
+.phone-mockup-wrapper {
+  perspective: 1200px;
+}
+
+.phone-mockup {
+  transform: rotateY(-6deg) rotateX(8deg) rotateZ(1deg);
+  transform-style: preserve-3d;
+  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.6s ease;
+  box-shadow: 0 25px 60px -15px rgba(23, 105, 170, 0.3),
+              0 0 0 1px rgba(255, 255, 255, 0.15),
+              -20px 20px 40px rgba(0, 0, 0, 0.25);
+}
+
+.phone-mockup:hover {
+  transform: rotateY(0deg) rotateX(0deg) rotateZ(0deg) translateY(-8px);
+  box-shadow: 0 35px 70px -15px rgba(24, 169, 153, 0.35),
+              0 0 0 1px rgba(255, 255, 255, 0.2),
+              0 25px 50px rgba(0, 0, 0, 0.3);
+}
+
+/* Dynamic Island & Notch */
+.phone-island {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100px;
+  height: 24px;
+  background: #000;
+  border-radius: 20px;
+  z-index: 50;
+}
+
+/* Pulse Heartbeat Animation */
+@keyframes ecgPulse {
+  0% { transform: scale(1); opacity: 0.8; }
+  50% { transform: scale(1.15); opacity: 1; }
+  100% { transform: scale(1); opacity: 0.8; }
+}
+
+.pulse-heart {
+  animation: ecgPulse 1.4s ease-in-out infinite;
+}
+
+/* Wave line animation for Vitals */
+@keyframes vitalWave {
+  0% { stroke-dashoffset: 200; }
+  100% { stroke-dashoffset: 0; }
+}
+
+.ecg-line {
+  stroke-dasharray: 200;
+  animation: vitalWave 2.5s linear infinite;
+}
+
+/* Shimmer animation */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.shimmer {
+  background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 2s infinite;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.7);
+}
+
+/* Print Styles for Emergency Medical Card */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #emergency-card-print, #emergency-card-print * {
+    visibility: visible;
+  }
+  #emergency-card-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 20px;
+    box-shadow: none;
+    border: 2px solid #000;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
