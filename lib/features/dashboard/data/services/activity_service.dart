@@ -126,13 +126,15 @@ class ActivityService {
   }) {
     var list = activityNotifier.value;
     if (memberFilter != null &&
+        memberFilter.trim().isNotEmpty &&
         memberFilter != 'All' &&
         memberFilter != 'All Family') {
+      final filter = memberFilter.trim().toLowerCase();
       list = list
           .where(
-            (a) => a.targetMember.toLowerCase().contains(
-              memberFilter.toLowerCase(),
-            ),
+            (a) =>
+                a.targetMember.trim().toLowerCase() == filter ||
+                a.actorName.trim().toLowerCase() == filter,
           )
           .toList();
     }

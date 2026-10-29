@@ -43,6 +43,7 @@ class DashboardTab extends StatefulWidget {
 
 class _DashboardTabState extends State<DashboardTab> {
   String _selectedMemberFilter = 'All';
+  String? _selectedMemberId;
   String _selectedTimeSlot = 'Morning';
   bool _showLowStockPopUp = true;
   Timer? _lowStockTimer;
@@ -244,13 +245,28 @@ class _DashboardTabState extends State<DashboardTab> {
                       isSelected: _selectedMemberFilter == 'All',
                       icon: Icons.groups_rounded,
                       color: AppColors.primaryBlue,
+                      onTap: () {
+                        DeviceUtils.hapticLight();
+                        setState(() {
+                          _selectedMemberFilter = 'All';
+                          _selectedMemberId = null;
+                        });
+                      },
                     ),
                     ...uniqueMembers.map(
                       (m) => _buildFilterPill(
                         m.name,
-                        isSelected: _selectedMemberFilter == m.name,
+                        isSelected: _selectedMemberFilter.trim().toLowerCase() ==
+                            m.name.trim().toLowerCase(),
                         icon: m.icon,
                         color: m.color,
+                        onTap: () {
+                          DeviceUtils.hapticLight();
+                          setState(() {
+                            _selectedMemberFilter = m.name;
+                            _selectedMemberId = m.id;
+                          });
+                        },
                       ),
                     ),
                   ],
@@ -271,6 +287,7 @@ class _DashboardTabState extends State<DashboardTab> {
                   ? meds
                   : MedicineService.getMedicinesForMember(
                       _selectedMemberFilter,
+                      memberId: _selectedMemberId,
                     );
               final total = memberMeds.length;
               final taken = memberMeds.where((m) => m.isTaken).length;
@@ -335,7 +352,10 @@ class _DashboardTabState extends State<DashboardTab> {
                               ),
                               const SizedBox(height: 10),
                               Text(
-                                'family_wellness'.tr,
+                                _selectedMemberFilter == 'All' ||
+                                        _selectedMemberFilter == 'All Family'
+                                    ? 'family_wellness'.tr
+                                    : '$_selectedMemberFilter\'s Wellness',
                                 style: const TextStyle(
                                   color: Colors.white70,
                                   fontSize: 13,
@@ -374,6 +394,7 @@ class _DashboardTabState extends State<DashboardTab> {
                         final count = MedicineService.getMedicinesBySlot(
                           slot,
                           memberFilter: _selectedMemberFilter,
+                          memberId: _selectedMemberId,
                         ).length;
 
                         return Expanded(
@@ -445,7 +466,10 @@ class _DashboardTabState extends State<DashboardTab> {
             ValueListenableBuilder<List<MedicineModel>>(
               valueListenable: MedicineService.medicinesNotifier,
               builder: (context, meds, _) {
-                final lowStock = MedicineService.lowStockMedicines;
+                final lowStock = MedicineService.getLowStockForMember(
+                  _selectedMemberFilter,
+                  memberId: _selectedMemberId,
+                );
                 if (lowStock.isEmpty) return const SizedBox.shrink();
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 16),
@@ -496,9 +520,12 @@ class _DashboardTabState extends State<DashboardTab> {
               final slotMeds = MedicineService.getMedicinesBySlot(
                 _selectedTimeSlot,
                 memberFilter: _selectedMemberFilter,
+                memberId: _selectedMemberId,
               );
 
               if (slotMeds.isEmpty) {
+                final isAll = _selectedMemberFilter == 'All' ||
+                    _selectedMemberFilter == 'All Family';
                 return Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(20),
@@ -511,7 +538,9 @@ class _DashboardTabState extends State<DashboardTab> {
                   ),
                   child: Center(
                     child: Text(
-                      'No $_selectedTimeSlot medications scheduled for $_selectedMemberFilter.',
+                      isAll
+                          ? 'No $_selectedTimeSlot medications scheduled.'
+                          : 'No $_selectedTimeSlot medications scheduled for $_selectedMemberFilter.',
                       style: TextStyle(fontSize: 13, color: subtextColor),
                     ),
                   ),
@@ -689,8 +718,13 @@ class _DashboardTabState extends State<DashboardTab> {
           ValueListenableBuilder<List<AppointmentModel>>(
             valueListenable: AppointmentService.appointmentsNotifier,
             builder: (context, apts, _) {
-              final upcoming = AppointmentService.getByStatus('UPCOMING');
+              final upcoming = AppointmentService.getByStatus(
+                'UPCOMING',
+                memberTarget: _selectedMemberFilter,
+              );
               if (upcoming.isEmpty) {
+                final isAll = _selectedMemberFilter == 'All' ||
+                    _selectedMemberFilter == 'All Family';
                 return Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(
@@ -721,7 +755,9 @@ class _DashboardTabState extends State<DashboardTab> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          'No upcoming consultations scheduled.',
+                          isAll
+                              ? 'No upcoming consultations scheduled.'
+                              : 'No upcoming consultations scheduled for $_selectedMemberFilter.',
                           style: TextStyle(fontSize: 12, color: subtextColor),
                         ),
                       ),
@@ -998,7 +1034,12 @@ class _DashboardTabState extends State<DashboardTab> {
           ValueListenableBuilder<List<ActivityLogModel>>(
             valueListenable: ActivityService.activityNotifier,
             builder: (context, activities, _) {
-              final recent = activities.take(5).toList();
+              final isAll = _selectedMemberFilter == 'All' ||
+                  _selectedMemberFilter == 'All Family';
+              final recent = ActivityService.getRecent(
+                limit: 5,
+                memberFilter: _selectedMemberFilter,
+              );
               if (recent.isEmpty) {
                 return Container(
                   width: double.infinity,
@@ -1030,7 +1071,9 @@ class _DashboardTabState extends State<DashboardTab> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          'No recent family activity logged today.',
+                          isAll
+                              ? 'No recent family activity logged today.'
+                              : 'No recent activity logged for $_selectedMemberFilter.',
                           style: TextStyle(fontSize: 12, color: subtextColor),
                         ),
                       ),
@@ -1166,13 +1209,18 @@ class _DashboardTabState extends State<DashboardTab> {
     required bool isSelected,
     required IconData icon,
     required Color color,
+    VoidCallback? onTap,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return GestureDetector(
-      onTap: () {
-        DeviceUtils.hapticLight();
-        setState(() => _selectedMemberFilter = label);
-      },
+      onTap: onTap ??
+          () {
+            DeviceUtils.hapticLight();
+            setState(() {
+              _selectedMemberFilter = label;
+              _selectedMemberId = null;
+            });
+          },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         margin: const EdgeInsets.only(right: 8),
@@ -1794,90 +1842,183 @@ class _DashboardTabState extends State<DashboardTab> {
   }
 
   void _showAddMedicineDialog() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dialogBg = isDark ? AppColors.darkCard : AppColors.lightCard;
+    final textColor = isDark ? AppColors.textLight : AppColors.textDark;
+    final subtextColor =
+        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+    final inputBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+    final borderColor =
+        isDark ? const Color(0xFF1E293B) : AppColors.lightBorder;
+
     final nameCtrl = TextEditingController();
     final dosageCtrl = TextEditingController();
     String selectedSlot = _timeSlots.first;
 
-    final availableMembers = FamilyService.currentMembers
-        .map((m) => m.name.trim())
-        .where((n) => n.isNotEmpty)
-        .fold<List<String>>([], (list, name) {
-          if (!list.any(
-            (existing) => existing.toLowerCase() == name.toLowerCase(),
-          )) {
-            list.add(name);
-          }
-          return list;
-        });
+    final availableMembers = FamilyService.uniqueMemberNames();
     if (availableMembers.isEmpty) {
       final currentUserName = AuthService.currentUser.name.trim();
       availableMembers.add(
         currentUserName.isNotEmpty ? currentUserName : 'Family Member',
       );
     }
+
     String selectedMember = availableMembers.first;
+    if (_selectedMemberFilter != 'All' &&
+        _selectedMemberFilter != 'All Family' &&
+        availableMembers.any(
+          (m) => m.toLowerCase() == _selectedMemberFilter.trim().toLowerCase(),
+        )) {
+      selectedMember = availableMembers.firstWhere(
+        (m) => m.toLowerCase() == _selectedMemberFilter.trim().toLowerCase(),
+      );
+    }
+
+    InputDecoration inputDecoration(String labelText) {
+      return InputDecoration(
+        labelText: labelText,
+        labelStyle: TextStyle(fontSize: 13, color: subtextColor),
+        filled: true,
+        fillColor: inputBg,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: borderColor),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: borderColor),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide:
+              const BorderSide(color: AppColors.secondaryTeal, width: 1.5),
+        ),
+      );
+    }
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: dialogBg,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: borderColor, width: 1.0),
+        ),
+        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
         title: Row(
           children: [
-            const Icon(
-              Icons.medication_rounded,
-              color: AppColors.secondaryTeal,
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.secondaryTeal.withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.medication_rounded,
+                color: AppColors.secondaryTeal,
+                size: 22,
+              ),
             ),
-            const SizedBox(width: 8),
-            Text('add_prescription_title'.tr),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'add_prescription_title'.tr,
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                  color: textColor,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: InputDecoration(
-                  labelText: '${'med_name'.tr} (e.g. Lisinopril)',
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 4),
+                TextField(
+                  controller: nameCtrl,
+                  style: TextStyle(color: textColor, fontSize: 14),
+                  decoration: inputDecoration(
+                    '${'med_name'.tr} (e.g. Lisinopril)',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: dosageCtrl,
-                decoration: InputDecoration(
-                  labelText: '${'dosage'.tr} (e.g. 10mg Tablet)',
+                const SizedBox(height: 12),
+                TextField(
+                  controller: dosageCtrl,
+                  style: TextStyle(color: textColor, fontSize: 14),
+                  decoration: inputDecoration(
+                    '${'dosage'.tr} (e.g. 10mg Tablet)',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _timeSlots.contains(selectedSlot)
-                    ? selectedSlot
-                    : _timeSlots.first,
-                decoration: const InputDecoration(
-                  labelText: 'Schedule Time Slot',
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _timeSlots.contains(selectedSlot)
+                      ? selectedSlot
+                      : _timeSlots.first,
+                  isExpanded: true,
+                  dropdownColor: dialogBg,
+                  style: TextStyle(color: textColor, fontSize: 14),
+                  decoration: inputDecoration('Schedule Time Slot'),
+                  items: _timeSlots
+                      .map(
+                        (s) => DropdownMenuItem(
+                          value: s,
+                          child: Text(
+                            s,
+                            style: TextStyle(color: textColor),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (val) => selectedSlot = val ?? _timeSlots.first,
                 ),
-                items: _timeSlots
-                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                    .toList(),
-                onChanged: (val) => selectedSlot = val ?? _timeSlots.first,
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: availableMembers.contains(selectedMember)
-                    ? selectedMember
-                    : availableMembers.first,
-                decoration: const InputDecoration(labelText: 'Family Member'),
-                items: availableMembers
-                    .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                    .toList(),
-                onChanged: (val) =>
-                    selectedMember = val ?? availableMembers.first,
-              ),
-            ],
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: availableMembers.contains(selectedMember)
+                      ? selectedMember
+                      : availableMembers.first,
+                  isExpanded: true,
+                  dropdownColor: dialogBg,
+                  style: TextStyle(color: textColor, fontSize: 14),
+                  decoration: inputDecoration('Family Member'),
+                  items: availableMembers
+                      .map(
+                        (m) => DropdownMenuItem(
+                          value: m,
+                          child: Text(
+                            m,
+                            style: TextStyle(color: textColor),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (val) =>
+                      selectedMember = val ?? availableMembers.first,
+                ),
+                const SizedBox(height: 4),
+              ],
+            ),
           ),
         ),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: subtextColor,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            ),
             onPressed: () => Navigator.pop(ctx),
             child: Text('cancel'.tr),
           ),
@@ -1885,6 +2026,10 @@ class _DashboardTabState extends State<DashboardTab> {
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.secondaryTeal,
               foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
             onPressed: () async {
               if (nameCtrl.text.trim().isNotEmpty) {
@@ -1894,6 +2039,8 @@ class _DashboardTabState extends State<DashboardTab> {
                 final medDosage = dosageCtrl.text.trim().isEmpty
                     ? '1 dose'
                     : dosageCtrl.text.trim();
+                final matchedMember =
+                    FamilyService.getMemberByName(selectedMember);
                 await MedicineService.addMedicine(
                   MedicineModel(
                     id: 'med-${DateTime.now().millisecondsSinceEpoch}',
@@ -1902,7 +2049,11 @@ class _DashboardTabState extends State<DashboardTab> {
                     time: MedicineService.defaultTimeForSlot(selectedSlot),
                     slot: selectedSlot,
                     forWhom: selectedMember,
+                    memberId: matchedMember?.id,
                     instructions: 'Take as directed with water',
+                    colorValue: matchedMember != null
+                        ? matchedMember.color.toARGB32()
+                        : 0xFF2563EB,
                   ),
                 );
                 if (mounted) {
@@ -1915,7 +2066,10 @@ class _DashboardTabState extends State<DashboardTab> {
                 }
               }
             },
-            child: Text('save_dose'.tr),
+            child: Text(
+              'save_dose'.tr,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),

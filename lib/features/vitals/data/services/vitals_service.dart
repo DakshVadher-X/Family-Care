@@ -121,13 +121,15 @@ class VitalsService {
 
   static List<VitalsModel> getByMember(String? memberName) {
     if (memberName == null ||
+        memberName.trim().isEmpty ||
         memberName == 'All' ||
         memberName == 'All Family') {
       return List.from(vitalsNotifier.value);
     }
+    final target = memberName.trim().toLowerCase();
     return vitalsNotifier.value
         .where(
-          (v) => v.memberName.toLowerCase().contains(memberName.toLowerCase()),
+          (v) => v.memberName.trim().toLowerCase() == target,
         )
         .toList();
   }

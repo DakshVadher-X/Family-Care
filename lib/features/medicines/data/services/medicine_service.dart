@@ -440,33 +440,56 @@ class MedicineService {
   }
 
   /// Get medicines for a specific member
-  static List<MedicineModel> getMedicinesForMember(String memberName) {
+  static List<MedicineModel> getMedicinesForMember(
+    String memberName, {
+    String? memberId,
+  }) {
     if (memberName == 'All' ||
         memberName == 'All Family' ||
-        memberName.isEmpty) {
+        (memberName.trim().isEmpty && (memberId == null || memberId.isEmpty))) {
       return currentMedicines;
     }
-    return _medicines
-        .where(
-          (m) => m.forWhom.toLowerCase().contains(memberName.toLowerCase()),
-        )
-        .toList();
+    final targetName = memberName.trim().toLowerCase();
+    return _medicines.where((m) {
+      if (memberId != null &&
+          memberId.isNotEmpty &&
+          m.memberId != null &&
+          m.memberId!.isNotEmpty) {
+        return m.memberId == memberId;
+      }
+      return m.forWhom.trim().toLowerCase() == targetName;
+    }).toList();
   }
 
   /// Get medicines by slot ('Morning', 'Afternoon', 'Evening', 'Night')
   static List<MedicineModel> getMedicinesBySlot(
     String slot, {
     String? memberFilter,
+    String? memberId,
   }) {
-    final list =
-        (memberFilter == null ||
-            memberFilter == 'All' ||
-            memberFilter == 'All Family')
+    final list = ((memberFilter == null ||
+                memberFilter == 'All' ||
+                memberFilter == 'All Family') &&
+            (memberId == null || memberId.isEmpty))
         ? _medicines
-        : getMedicinesForMember(memberFilter);
+        : getMedicinesForMember(memberFilter ?? '', memberId: memberId);
     return list
         .where((m) => m.slot.toLowerCase() == slot.toLowerCase())
         .toList();
+  }
+
+  /// Get low-stock medicines for a specific member or all family members
+  static List<MedicineModel> getLowStockForMember(
+    String? memberFilter, {
+    String? memberId,
+  }) {
+    final list = ((memberFilter == null ||
+                memberFilter == 'All' ||
+                memberFilter == 'All Family') &&
+            (memberId == null || memberId.isEmpty))
+        ? _medicines
+        : getMedicinesForMember(memberFilter ?? '', memberId: memberId);
+    return list.where((m) => m.isLowStock).toList();
   }
 
   /// Default scheduled time string for each dosing slot

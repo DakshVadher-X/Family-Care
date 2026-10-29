@@ -52,15 +52,15 @@ class NotificationService {
       iOS: iosInit,
     );
 
-    await _plugin.initialize(
-      initSettings,
-      onDidReceiveNotificationResponse: (NotificationResponse response) {
-        debugPrint('Notification clicked with payload: ${response.payload}');
-      },
-    );
-
-    // Request permissions for Android 13+ and iOS
     try {
+      await _plugin.initialize(
+        initSettings,
+        onDidReceiveNotificationResponse: (NotificationResponse response) {
+          debugPrint('Notification clicked with payload: ${response.payload}');
+        },
+      );
+
+      // Request permissions for Android 13+ and iOS
       final androidPlugin = _plugin
           .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin
@@ -80,7 +80,9 @@ class NotificationService {
           sound: true,
         );
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('NotificationService: plugin initialization skipped or failed: $e');
+    }
 
     _initialized = true;
   }

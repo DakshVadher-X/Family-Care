@@ -226,14 +226,20 @@ class FamilyService {
 
   /// Get member by name
   static FamilyMemberModel? getMemberByName(String name) {
+    final query = name.trim().toLowerCase();
+    if (query.isEmpty) return null;
     try {
       return _members.firstWhere(
-        (m) =>
-            m.name.toLowerCase() == name.toLowerCase() ||
-            m.name.toLowerCase().contains(name.toLowerCase()),
+        (m) => m.name.trim().toLowerCase() == query,
       );
     } catch (_) {
-      return _members.isNotEmpty ? _members.first : null;
+      try {
+        return _members.firstWhere(
+          (m) => m.name.toLowerCase().contains(query),
+        );
+      } catch (_) {
+        return null;
+      }
     }
   }
 

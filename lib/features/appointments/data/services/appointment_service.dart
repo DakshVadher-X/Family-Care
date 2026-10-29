@@ -124,10 +124,21 @@ class AppointmentService {
     return currentAppointments;
   }
 
-  static List<AppointmentModel> getByStatus(String status) {
-    return _appointments
-        .where((a) => a.status.toUpperCase() == status.toUpperCase())
-        .toList();
+  static List<AppointmentModel> getByStatus(
+    String status, {
+    String? memberTarget,
+  }) {
+    return _appointments.where((a) {
+      if (a.status.toUpperCase() != status.toUpperCase()) return false;
+      if (memberTarget == null ||
+          memberTarget.trim().isEmpty ||
+          memberTarget == 'All' ||
+          memberTarget == 'All Family') {
+        return true;
+      }
+      return a.memberTarget.trim().toLowerCase() ==
+          memberTarget.trim().toLowerCase();
+    }).toList();
   }
 
   static Future<bool> addAppointment(AppointmentModel apt) async {
