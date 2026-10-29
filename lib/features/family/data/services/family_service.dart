@@ -30,6 +30,21 @@ class FamilyService {
       ? List.unmodifiable(_members)
       : MockDataStore.getInitialFamilyMembers();
 
+  /// Returns a growable case-insensitive deduplicated list of non-empty trimmed member names.
+  static List<String> uniqueMemberNames() {
+    return currentMembers
+        .map((m) => m.name.trim())
+        .where((n) => n.isNotEmpty)
+        .fold<List<String>>([], (list, name) {
+          if (!list.any(
+            (existing) => existing.toLowerCase() == name.toLowerCase(),
+          )) {
+            list.add(name);
+          }
+          return list;
+        });
+  }
+
   /// Initialize FamilyService from persistent storage or seed data
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();

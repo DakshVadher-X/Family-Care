@@ -107,7 +107,9 @@ class _DashboardTabState extends State<DashboardTab> {
               if (!isSenior) return const SizedBox.shrink();
               final defaultSenior = FamilyService.currentMembers.isNotEmpty
                   ? FamilyService.currentMembers.first.name
-                  : 'Grandma Rose';
+                  : (AuthService.currentUser.name.isNotEmpty
+                      ? AuthService.currentUser.name
+                      : 'Family Member');
               return Padding(
                 padding: const EdgeInsets.only(bottom: 16),
                 child: SeniorOkCheckinCard(

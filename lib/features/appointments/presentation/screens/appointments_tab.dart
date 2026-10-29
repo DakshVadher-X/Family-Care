@@ -141,17 +141,7 @@ class _AppointmentsTabState extends State<AppointmentsTab>
     ];
     String specialty = specialtyList.first;
 
-    final availableMembers = FamilyService.currentMembers
-        .map((m) => m.name.trim())
-        .where((n) => n.isNotEmpty)
-        .fold<List<String>>([], (list, name) {
-          if (!list.any(
-            (existing) => existing.toLowerCase() == name.toLowerCase(),
-          )) {
-            list.add(name);
-          }
-          return list;
-        });
+    final availableMembers = FamilyService.uniqueMemberNames();
     if (availableMembers.isEmpty) {
       final currentUserName = AuthService.currentUser.name.trim();
       availableMembers.add(

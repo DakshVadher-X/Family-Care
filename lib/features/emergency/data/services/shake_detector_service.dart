@@ -39,8 +39,6 @@ class ShakeDetectorService {
   static String emergencyContactName = '';
   static String emergencyPhoneNumber = '';
 
-  // Global callback for UI notifications when shake triggers
-  static void Function(String message)? onShakeAlertCallback;
 
   static Future<void> init() async {
     try {
