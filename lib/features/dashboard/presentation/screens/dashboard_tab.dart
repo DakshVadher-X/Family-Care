@@ -235,6 +235,22 @@ class _DashboardTabState extends State<DashboardTab> {
                   .where((m) => seen.add(m.name.trim().toLowerCase()))
                   .toList();
 
+              if (_selectedMemberFilter != 'All' &&
+                  !uniqueMembers.any(
+                    (m) =>
+                        m.name.trim().toLowerCase() ==
+                        _selectedMemberFilter.trim().toLowerCase(),
+                  )) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) {
+                    setState(() {
+                      _selectedMemberFilter = 'All';
+                      _selectedMemberId = null;
+                    });
+                  }
+                });
+              }
+
               return SizedBox(
                 height: 44,
                 child: ListView(

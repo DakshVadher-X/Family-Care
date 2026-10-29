@@ -50,6 +50,9 @@ class AuthService {
   /// Direct getter for the currently authenticated user
   static UserModel get currentUser => currentUserNotifier.value;
 
+  /// Whether the currently authenticated user has administrative permission to manage family members.
+  static bool get canManageFamily => currentUser.canManageFamily;
+
   static String formatNameFromEmail(String email) {
     if (!email.contains('@')) return 'Family Member';
     final handle = email.split('@').first;

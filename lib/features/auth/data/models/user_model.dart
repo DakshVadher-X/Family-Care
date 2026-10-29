@@ -15,6 +15,11 @@ class UserModel {
     this.avatarUrl,
   });
 
+  /// Whether this user has administrative authority to manage the family group.
+  bool get canManageFamily =>
+      role.trim().toUpperCase() == 'FAMILY_ADMIN' ||
+      role.trim().toUpperCase() == 'ADMIN';
+
   factory UserModel.fromJson(Map<String, dynamic> json) {
     return UserModel(
       id: json['id']?.toString() ?? '',

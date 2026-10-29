@@ -5,9 +5,11 @@ import 'package:familycare/core/config/supabase_config.dart';
 import 'package:familycare/core/constants/app_config.dart';
 import 'package:familycare/core/database/supabase_tables.dart';
 import 'package:familycare/models/family_member_model.dart';
+import 'package:familycare/models/user_model.dart';
 import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/mock_data.dart';
 import 'package:familycare/services/sync_queue_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
 class FamilyService {
   static String get _keyFamilyMembers {
@@ -23,12 +25,16 @@ class FamilyService {
   }
 
   static final List<FamilyMemberModel> _members = [];
+  static bool _initialized = false;
   static final ValueNotifier<List<FamilyMemberModel>> membersNotifier =
       ValueNotifier<List<FamilyMemberModel>>(List.unmodifiable(_members));
 
-  static List<FamilyMemberModel> get currentMembers => _members.isNotEmpty
-      ? List.unmodifiable(_members)
-      : MockDataStore.getInitialFamilyMembers();
+  static List<FamilyMemberModel> get currentMembers {
+    if (_initialized) return List.unmodifiable(_members);
+    return _members.isNotEmpty
+        ? List.unmodifiable(_members)
+        : MockDataStore.getInitialFamilyMembers();
+  }
 
   /// Returns a growable case-insensitive deduplicated list of non-empty trimmed member names.
   static List<String> uniqueMemberNames() {
@@ -47,6 +53,7 @@ class FamilyService {
 
   /// Initialize FamilyService from persistent storage or seed data
   static Future<void> init() async {
+    _initialized = true;
     final prefs = await SharedPreferences.getInstance();
     final isSeeded = prefs.getBool(_keySeeded) ?? false;
 
@@ -95,6 +102,7 @@ class FamilyService {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = jsonEncode(_members.map((m) => m.toJson()).toList());
       await prefs.setString(_keyFamilyMembers, jsonStr);
+      await prefs.setBool(_keySeeded, true);
     } catch (e) {
       debugPrint('FamilyService: persist error: $e');
     }
@@ -102,6 +110,7 @@ class FamilyService {
 
   /// Wipe all local family members data
   static Future<void> clearData() async {
+    _initialized = true;
     _members.clear();
     membersNotifier.value = List.unmodifiable(_members);
     try {
@@ -141,6 +150,7 @@ class FamilyService {
 
   /// Add a new family member
   static Future<bool> addMember(FamilyMemberModel newMember) async {
+    _initialized = true;
     try {
       // Ensure safe ID
       final memberWithId = (newMember.id.isEmpty)
@@ -182,6 +192,83 @@ class FamilyService {
       debugPrint('FamilyService: addMember error: $e');
       return false;
     }
+  }
+
+  /// Checks whether a given user or current authenticated user is authorized to manage a family member.
+  static bool canUserManageMember(FamilyMemberModel member, [UserModel? user]) {
+    final activeUser = user ?? AuthService.currentUser;
+    if (activeUser.id.isEmpty) return false;
+    if (!activeUser.canManageFamily) return false;
+    return _members.any((m) => m.id == member.id);
+  }
+
+  /// Removes a member from the active family circle after enforcing authorization.
+  /// Returns true if removal succeeded, false otherwise.
+  static Future<bool> removeMember(
+    String memberId, {
+    UserModel? performingUser,
+  }) async {
+    _initialized = true;
+    final user = performingUser ?? AuthService.currentUser;
+    final member = getMemberById(memberId);
+    if (member == null) {
+      debugPrint('FamilyService: Member $memberId not found in active family circle');
+      return false;
+    }
+
+    if (!canUserManageMember(member, user)) {
+      debugPrint(
+        'FamilyService: Unauthorized removal attempt for member $memberId by user ${user.id} (${user.role})',
+      );
+      return false;
+    }
+
+    final index = _members.indexWhere((m) => m.id == memberId);
+    if (index == -1) return false;
+
+    final removedMember = _members.removeAt(index);
+    membersNotifier.value = List.unmodifiable(_members);
+    await _persist();
+
+    final userId = user.id;
+    if (userId.isNotEmpty) {
+      if (SupabaseConfig.isConfigured) {
+        try {
+          await SupabaseConfig.client
+              .from(SupabaseTables.familyMembers)
+              .delete()
+              .eq('id', memberId)
+              .eq('user_id', userId);
+          return true;
+        } on sb.PostgrestException catch (pe) {
+          debugPrint(
+            'FamilyService: Supabase delete error: ${pe.code} - ${pe.message}',
+          );
+          if (pe.code == '42501' || pe.code == 'PGRST301') {
+            // Permission denied on server: rollback local state
+            _members.insert(index, removedMember);
+            membersNotifier.value = List.unmodifiable(_members);
+            await _persist();
+            return false;
+          }
+        } catch (e) {
+          debugPrint('FamilyService: remote removeMember error: $e');
+        }
+      }
+
+      await SyncQueueService.enqueue(
+        table: SupabaseTables.familyMembers,
+        action: 'delete',
+        payload: {
+          'id': memberId,
+          'user_id': userId,
+          'name': removedMember.name,
+        },
+        recordId: memberId,
+      );
+    }
+
+    return true;
   }
 
   /// Assign caregiver to a specific member
