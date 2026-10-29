@@ -28,9 +28,17 @@ class _FamilyTabState extends State<FamilyTab> {
     String bloodGroup = 'O+';
     String relation = 'Parent';
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dialogBg = isDark ? AppColors.darkCard : AppColors.lightCard;
+    final textColor = isDark ? AppColors.textLight : AppColors.textDark;
+    final subtextColor =
+        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
+        backgroundColor: dialogBg,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Row(
           children: [
@@ -39,106 +47,131 @@ class _FamilyTabState extends State<FamilyTab> {
               color: AppColors.secondaryTeal,
             ),
             const SizedBox(width: 8),
-            Text('add_member'.tr),
+            Expanded(
+              child: Text(
+                'add_member'.tr,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: textColor,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Full Name',
-                  prefixIcon: Icon(Icons.person_outline_rounded),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Full Name',
+                    prefixIcon: Icon(Icons.person_outline_rounded),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: ageCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Age',
-                        prefixIcon: Icon(Icons.cake_outlined),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: ageCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Age',
+                          prefixIcon: Icon(Icons.cake_outlined),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue:
-                          [
-                            'A+',
-                            'A-',
-                            'B+',
-                            'B-',
-                            'O+',
-                            'O-',
-                            'AB+',
-                            'AB-',
-                          ].contains(bloodGroup)
-                          ? bloodGroup
-                          : 'O+',
-                      items: ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-']
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        dropdownColor: dialogBg,
+                        initialValue:
+                            [
+                              'A+',
+                              'A-',
+                              'B+',
+                              'B-',
+                              'O+',
+                              'O-',
+                              'AB+',
+                              'AB-',
+                            ].contains(bloodGroup)
+                            ? bloodGroup
+                            : 'O+',
+                        items: ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-']
+                            .map(
+                              (bg) => DropdownMenuItem(
+                                value: bg,
+                                child: Text(bg, overflow: TextOverflow.ellipsis),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (val) => bloodGroup = val ?? 'O+',
+                        decoration: const InputDecoration(
+                          labelText: 'Blood Type',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  dropdownColor: dialogBg,
+                  initialValue:
+                      [
+                        'Parent',
+                        'Grandparent',
+                        'Spouse',
+                        'Child',
+                        'Sibling',
+                        'Other',
+                      ].contains(relation)
+                      ? relation
+                      : 'Parent',
+                  items:
+                      [
+                            'Parent',
+                            'Grandparent',
+                            'Spouse',
+                            'Child',
+                            'Sibling',
+                            'Other',
+                          ]
                           .map(
-                            (bg) =>
-                                DropdownMenuItem(value: bg, child: Text(bg)),
+                            (r) => DropdownMenuItem(
+                              value: r,
+                              child: Text(r, overflow: TextOverflow.ellipsis),
+                            ),
                           )
                           .toList(),
-                      onChanged: (val) => bloodGroup = val ?? 'O+',
-                      decoration: const InputDecoration(
-                        labelText: 'Blood Type',
-                      ),
-                    ),
+                  onChanged: (val) => relation = val ?? 'Parent',
+                  decoration: const InputDecoration(
+                    labelText: 'Family Relationship',
                   ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue:
-                    [
-                      'Parent',
-                      'Grandparent',
-                      'Spouse',
-                      'Child',
-                      'Sibling',
-                      'Other',
-                    ].contains(relation)
-                    ? relation
-                    : 'Parent',
-                items:
-                    [
-                          'Parent',
-                          'Grandparent',
-                          'Spouse',
-                          'Child',
-                          'Sibling',
-                          'Other',
-                        ]
-                        .map((r) => DropdownMenuItem(value: r, child: Text(r)))
-                        .toList(),
-                onChanged: (val) => relation = val ?? 'Parent',
-                decoration: const InputDecoration(
-                  labelText: 'Family Relationship',
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: allergyCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Known Allergies (comma-separated)',
-                  hintText: 'e.g. Penicillin, Peanuts',
-                  prefixIcon: Icon(Icons.warning_amber_rounded),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: allergyCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Known Allergies (comma-separated)',
+                    hintText: 'e.g. Penicillin, Peanuts',
+                    prefixIcon: Icon(Icons.warning_amber_rounded),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(foregroundColor: subtextColor),
             onPressed: () => Navigator.pop(ctx),
             child: Text('cancel'.tr),
           ),
@@ -194,71 +227,160 @@ class _FamilyTabState extends State<FamilyTab> {
   }
 
   void _showAssignCaregiverDialog(FamilyMemberModel member) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dialogBg = isDark ? AppColors.darkCard : AppColors.lightCard;
+    final textColor = isDark ? AppColors.textLight : AppColors.textDark;
+    final subtextColor =
+        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+    final inputBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+    final borderColor =
+        isDark ? const Color(0xFF1E293B) : AppColors.lightBorder;
+
     final defaultCaregiver = AuthService.currentUser.name.isNotEmpty
         ? '${AuthService.currentUser.name} (Admin)'
         : 'Family Admin';
     String selectedCaregiver = defaultCaregiver;
+
+    final caregiverOptions = <String>{
+      defaultCaregiver,
+      'Arthur Johnson (Co-Admin)',
+      'Visiting Nurse Practitioner',
+      'Designated Family Guardian',
+    }.toList();
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: dialogBg,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: borderColor, width: 1.0),
+        ),
+        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
         title: Row(
           children: [
-            const Icon(
-              Icons.assignment_ind_rounded,
-              color: AppColors.primaryBlue,
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.primaryBlue.withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.assignment_ind_rounded,
+                color: AppColors.primaryBlue,
+                size: 22,
+              ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Assign Caregiver for ${member.name}',
+                'Assign Caregiver',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: textColor,
+                ),
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Select a verified family caregiver to manage medication adherence and doctor notifications for this profile.',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue:
-                  <String>{
-                    defaultCaregiver,
-                    'Arthur Johnson (Co-Admin)',
-                    'Visiting Nurse Practitioner',
-                    'Designated Family Guardian',
-                  }.contains(selectedCaregiver)
-                  ? selectedCaregiver
-                  : defaultCaregiver,
-              items:
-                  <String>{
-                        defaultCaregiver,
-                        'Arthur Johnson (Co-Admin)',
-                        'Visiting Nurse Practitioner',
-                        'Designated Family Guardian',
-                      }
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'Member: ',
+                      style: TextStyle(fontSize: 13, color: subtextColor),
+                    ),
+                    Expanded(
+                      child: Text(
+                        member.name,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.secondaryTeal,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Select a verified family caregiver to manage medication adherence and doctor notifications for this profile.',
+                  style: TextStyle(fontSize: 12, color: subtextColor),
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  dropdownColor: dialogBg,
+                  style: TextStyle(color: textColor, fontSize: 14),
+                  initialValue: caregiverOptions.contains(selectedCaregiver)
+                      ? selectedCaregiver
+                      : defaultCaregiver,
+                  items: caregiverOptions
                       .map(
                         (c) => DropdownMenuItem(
                           value: c,
-                          child: Text(c, overflow: TextOverflow.ellipsis),
+                          child: Text(
+                            c,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                            style: TextStyle(color: textColor),
+                          ),
                         ),
                       )
                       .toList(),
-              onChanged: (val) => selectedCaregiver = val ?? selectedCaregiver,
-              decoration: const InputDecoration(
-                labelText: 'Assigned Caregiver',
-              ),
+                  onChanged: (val) =>
+                      selectedCaregiver = val ?? selectedCaregiver,
+                  decoration: InputDecoration(
+                    labelText: 'Assigned Caregiver',
+                    labelStyle: TextStyle(fontSize: 13, color: subtextColor),
+                    filled: true,
+                    fillColor: inputBg,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: borderColor),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: borderColor),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: AppColors.primaryBlue,
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+              ],
             ),
-          ],
+          ),
         ),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: subtextColor,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            ),
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
           ),
@@ -266,6 +388,10 @@ class _FamilyTabState extends State<FamilyTab> {
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primaryBlue,
               foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
             onPressed: () async {
               final messenger = ScaffoldMessenger.of(context);
@@ -282,7 +408,10 @@ class _FamilyTabState extends State<FamilyTab> {
                 );
               }
             },
-            child: const Text('Confirm'),
+            child: const Text(
+              'Confirm',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),

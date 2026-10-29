@@ -9,10 +9,21 @@ import 'package:familycare/services/medicine_service.dart';
 import 'package:familycare/services/vitals_service.dart';
 import 'package:familycare/services/mock_data.dart';
 import 'package:familycare/features/dashboard/presentation/screens/dashboard_tab.dart';
+import 'package:familycare/features/family/presentation/screens/family_tab.dart';
+import 'package:familycare/models/user_model.dart';
+import 'package:familycare/services/auth_service.dart';
+import 'package:familycare/services/language_service.dart';
 
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    await LanguageService.init();
+    AuthService.currentUserNotifier.value = const UserModel(
+      id: 'u-neetyam',
+      name: 'neetyam',
+      email: 'neetyam@familycare.app',
+      role: 'ADMIN',
+    );
     await FamilyService.init();
     await FamilyService.clearData();
     for (final m in MockDataStore.getInitialFamilyMembers()) {
@@ -324,6 +335,107 @@ void main() {
           .where((m) => m.name == 'Amlodipine')
           .toList();
       expect(arthurAmlodipine.isEmpty, isTrue);
+    });
+  });
+
+  group('Issue 3: Assign Caregiver Modal Layout and Overflow Prevention', () {
+    final viewports = [
+      const Size(320, 640), // Ultra-compact mobile
+      const Size(360, 640), // Standard Android
+      const Size(390, 844), // iPhone 12/13/14
+      const Size(412, 915), // Pixel 7
+    ];
+
+    for (final size in viewports) {
+      testWidgets(
+        'Assign Caregiver modal renders without overflow on ${size.width.toInt()}x${size.height.toInt()}',
+        (tester) async {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          await tester.pumpWidget(
+            const MaterialApp(
+              home: Scaffold(
+                body: FamilyTab(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Find the "Assign" button for member card
+          final assignFinder = find.text('Assign');
+          expect(assignFinder, findsWidgets);
+
+          await tester.ensureVisible(assignFinder.first);
+          await tester.tap(assignFinder.first);
+          await tester.pumpAndSettle();
+
+          // Modal is displayed
+          expect(find.byType(AlertDialog), findsOneWidget);
+          expect(find.text('Assign Caregiver'), findsOneWidget);
+          expect(find.text('Assigned Caregiver'), findsOneWidget);
+          expect(find.text('neetyam (Admin)'), findsOneWidget);
+          expect(find.text('Confirm'), findsOneWidget);
+          expect(find.text('Cancel'), findsOneWidget);
+
+          // Ensure no FlutterError / RenderFlex overflow occurred
+          expect(tester.takeException(), isNull);
+
+          // Close modal
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          expect(find.byType(AlertDialog), findsNothing);
+        },
+      );
+    }
+
+    testWidgets('Assign Caregiver can switch caregiver and confirm update', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: FamilyTab(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final assignFinder = find.text('Assign');
+      expect(assignFinder, findsWidgets);
+
+      await tester.ensureVisible(assignFinder.first);
+      await tester.tap(assignFinder.first);
+      await tester.pumpAndSettle();
+
+      // Tap DropdownButtonFormField to select another caregiver
+      final dropdownFinder = find.byType(DropdownButtonFormField<String>);
+      expect(dropdownFinder, findsOneWidget);
+
+      await tester.tap(dropdownFinder);
+      await tester.pumpAndSettle();
+
+      // Select "Arthur Johnson (Co-Admin)"
+      final optionFinder = find.text('Arthur Johnson (Co-Admin)').last;
+      await tester.tap(optionFinder);
+      await tester.pumpAndSettle();
+
+      // Tap Confirm
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+
+      // Dialog closed
+      expect(find.byType(AlertDialog), findsNothing);
+
+      // Verify FamilyService member has updated caregiver
+      final updatedMember = FamilyService.getMemberById('mem-1');
+      expect(updatedMember, isNotNull);
+      expect(updatedMember!.caregiver, 'Arthur Johnson (Co-Admin)');
     });
   });
 }
