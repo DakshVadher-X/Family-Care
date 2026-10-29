@@ -91,7 +91,11 @@ class MockDataStore {
         mood: 'Energized',
         waterCups: 5,
         todaySymptoms: const [],
-        mealsChecked: const {'Breakfast': true, 'Lunch': false, 'Dinner': false},
+        mealsChecked: const {
+          'Breakfast': true,
+          'Lunch': false,
+          'Dinner': false,
+        },
       ),
     ];
   }
@@ -229,7 +233,8 @@ class MockDataStore {
         date: 'Sep 02, 2026',
         fileSize: '2.4 MB',
         memberName: 'Grandma Rose',
-        doctorNotes: 'Hemoglobin: 13.8 g/dL, WBC: 6.2 k/uL, Platelets: 240 k/uL. Normal therapeutic range.',
+        doctorNotes:
+            'Hemoglobin: 13.8 g/dL, WBC: 6.2 k/uL, Platelets: 240 k/uL. Normal therapeutic range.',
         fileType: 'PDF',
       ),
       const HealthRecordModel(
@@ -239,7 +244,8 @@ class MockDataStore {
         date: 'Aug 18, 2026',
         fileSize: '5.1 MB',
         memberName: 'Grandma Rose',
-        doctorNotes: 'Left ventricular ejection fraction (LVEF): 62%. Normal wall motion.',
+        doctorNotes:
+            'Left ventricular ejection fraction (LVEF): 62%. Normal wall motion.',
         fileType: 'PDF',
       ),
       const HealthRecordModel(
@@ -249,7 +255,8 @@ class MockDataStore {
         date: 'Aug 10, 2026',
         fileSize: '1.1 MB',
         memberName: 'Arthur Johnson',
-        doctorNotes: 'Lisinopril 10mg, Atorvastatin 20mg refills approved for 12 months.',
+        doctorNotes:
+            'Lisinopril 10mg, Atorvastatin 20mg refills approved for 12 months.',
         fileType: 'PDF',
       ),
       const HealthRecordModel(
@@ -259,7 +266,8 @@ class MockDataStore {
         date: 'Jul 04, 2026',
         fileSize: '1.8 MB',
         memberName: 'Leo Johnson',
-        doctorNotes: 'MMR, DTaP booster, Influenza vaccine verified by Dr. Chen.',
+        doctorNotes:
+            'MMR, DTaP booster, Influenza vaccine verified by Dr. Chen.',
         fileType: 'PDF',
       ),
       const HealthRecordModel(
@@ -269,7 +277,8 @@ class MockDataStore {
         date: 'May 12, 2026',
         fileSize: '4.2 MB',
         memberName: 'Grandma Rose',
-        doctorNotes: 'Post-surgical rehabilitation completed. Full weight-bearing permitted.',
+        doctorNotes:
+            'Post-surgical rehabilitation completed. Full weight-bearing permitted.',
         fileType: 'PDF',
       ),
     ];
@@ -366,7 +375,8 @@ class MockDataStore {
       ActivityLogModel(
         id: 'act-2',
         title: 'Senior Morning Check-In',
-        description: 'Grandma Rose confirmed: "I am doing well and feeling great today!"',
+        description:
+            'Grandma Rose confirmed: "I am doing well and feeling great today!"',
         actorName: 'Grandma Rose',
         targetMember: 'Grandma Rose',
         type: 'CHECKIN',
@@ -384,7 +394,8 @@ class MockDataStore {
       ActivityLogModel(
         id: 'act-4',
         title: 'Appointment Scheduled',
-        description: 'Dr. Emily Vance (Cardiology) confirmed for tomorrow 10:30 AM',
+        description:
+            'Dr. Emily Vance (Cardiology) confirmed for tomorrow 10:30 AM',
         actorName: 'Mercy Clinic Hub',
         targetMember: 'Grandma Rose',
         type: 'APPOINTMENT',

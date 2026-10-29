@@ -136,31 +136,37 @@ class MedicineSafetyService {
         }
 
         if (matched) {
-          warnings.add(MedicineSafetyWarning(
-            severity: 'high',
-            title: 'ALLERGY CONFLICT DETECTED: ${rawAllergy.toUpperCase()}',
-            message:
-                '${member.name} has a recorded allergy to "$rawAllergy". "$medicineName" matches or contains ingredients from this drug class. Consult a physician before administering!',
-          ));
+          warnings.add(
+            MedicineSafetyWarning(
+              severity: 'high',
+              title: 'ALLERGY CONFLICT DETECTED: ${rawAllergy.toUpperCase()}',
+              message:
+                  '${member.name} has a recorded allergy to "$rawAllergy". "$medicineName" matches or contains ingredients from this drug class. Consult a physician before administering!',
+            ),
+          );
         }
       }
     }
 
     // 3. Pediatric & Geriatric Safety Advisories
     if (member.age > 0 && member.age < 12) {
-      warnings.add(MedicineSafetyWarning(
-        severity: 'info',
-        title: 'Pediatric Dose Verification',
-        message:
-            '${member.name} is a pediatric patient (age ${member.age}). Dosages are typically calculated by body weight (mg/kg). Verify dosage with a pediatrician or pharmacist.',
-      ));
+      warnings.add(
+        MedicineSafetyWarning(
+          severity: 'info',
+          title: 'Pediatric Dose Verification',
+          message:
+              '${member.name} is a pediatric patient (age ${member.age}). Dosages are typically calculated by body weight (mg/kg). Verify dosage with a pediatrician or pharmacist.',
+        ),
+      );
     } else if (member.age >= 65) {
-      warnings.add(MedicineSafetyWarning(
-        severity: 'info',
-        title: 'Senior Citizen Care Note',
-        message:
-            '${member.name} is a senior citizen (age ${member.age}). Renal clearance, interactions with other medications, and sensitive thresholds may require adjusted dosing.',
-      ));
+      warnings.add(
+        MedicineSafetyWarning(
+          severity: 'info',
+          title: 'Senior Citizen Care Note',
+          message:
+              '${member.name} is a senior citizen (age ${member.age}). Renal clearance, interactions with other medications, and sensitive thresholds may require adjusted dosing.',
+        ),
+      );
     }
 
     return warnings;

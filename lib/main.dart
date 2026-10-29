@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:familycare/core/config/supabase_config.dart';
 import 'package:familycare/core/network/api_client.dart';
 import 'package:familycare/theme/app_theme.dart';
 import 'package:familycare/screens/splash_screen.dart';
@@ -12,24 +13,20 @@ import 'package:familycare/services/support_ticket_service.dart';
 import 'package:familycare/services/settings_service.dart';
 import 'package:familycare/services/notification_service.dart';
 import 'package:familycare/services/sync_queue_service.dart';
-import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/activity_service.dart';
 import 'package:familycare/services/family_service.dart';
 import 'package:familycare/services/medicine_service.dart';
 import 'package:familycare/services/appointment_service.dart';
 import 'package:familycare/services/record_service.dart';
 import 'package:familycare/services/vitals_service.dart';
-import 'package:familycare/services/drug_catalog_service.dart';
 
 void main() async {
-  WidgetsFlutterBinding.ensureInitialized(); 
+  WidgetsFlutterBinding.ensureInitialized();
+  await SupabaseConfig.init();
   await ThemeService.init();
   await SeniorModeService.init();
   await LanguageService.init();
   await SettingsService.init();
-  await DrugCatalogService.init();
-  await AuthService.migrateLegacyDataIfNeeded();
-  await AuthService.isLoggedIn();
   await NotificationService.init();
   await SyncQueueService.init();
   await ActivityService.init();
@@ -47,7 +44,8 @@ void main() async {
 }
 
 class FamilyCareApp extends StatelessWidget {
-  static final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+  static final GlobalKey<NavigatorState> navigatorKey =
+      GlobalKey<NavigatorState>();
 
   const FamilyCareApp({super.key});
 

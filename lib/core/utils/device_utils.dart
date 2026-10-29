@@ -46,7 +46,10 @@ class DeviceUtils {
   }
 
   /// Launch phone dialer with emergency number or contact
-  static Future<bool> makePhoneCall(BuildContext context, String phoneNumber) async {
+  static Future<bool> makePhoneCall(
+    BuildContext context,
+    String phoneNumber,
+  ) async {
     hapticHeavy();
     final cleanNumber = phoneNumber.replaceAll(RegExp(r'[^0-9+]'), '');
     final uri = Uri.parse('tel:$cleanNumber');
@@ -63,7 +66,9 @@ class DeviceUtils {
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
           title: const Row(
             children: [
               Icon(Icons.phone_in_talk_rounded, color: Color(0xFFEF4444)),
@@ -88,10 +93,16 @@ class DeviceUtils {
   }
 
   /// Share text or medical summary via OS share sheet with clipboard fallback
-  static void shareSummary(BuildContext context, String text, {String? subject}) async {
+  static void shareSummary(
+    BuildContext context,
+    String text, {
+    String? subject,
+  }) async {
     hapticLight();
     try {
-      final result = await SharePlus.instance.share(ShareParams(text: text, subject: subject));
+      final result = await SharePlus.instance.share(
+        ShareParams(text: text, subject: subject),
+      );
       if (result.status == ShareResultStatus.unavailable && context.mounted) {
         _showShareFallbackSnackBar(context, text);
       }
@@ -137,7 +148,9 @@ class DeviceUtils {
       Clipboard.setData(ClipboardData(text: message));
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Emergency SOS copied to clipboard! Ready to paste into messaging app.'),
+          content: Text(
+            'Emergency SOS copied to clipboard! Ready to paste into messaging app.',
+          ),
           backgroundColor: Color(0xFFEF4444),
           duration: Duration(seconds: 4),
         ),
@@ -193,7 +206,11 @@ class DeviceUtils {
               Expanded(
                 child: Text(
                   'Alert sound played',
-                  style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13),
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                    fontSize: 13,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -208,7 +225,9 @@ class DeviceUtils {
   static Future<bool> openMap(BuildContext context, String address) async {
     hapticLight();
     final query = Uri.encodeComponent(address);
-    final uri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$query');
+    final uri = Uri.parse(
+      'https://www.google.com/maps/search/?api=1&query=$query',
+    );
     try {
       if (await canLaunchUrl(uri)) {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -220,7 +239,9 @@ class DeviceUtils {
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
           title: const Row(
             children: [
               Icon(Icons.directions_rounded, color: AppColors.secondaryTeal),
@@ -244,4 +265,3 @@ class DeviceUtils {
     return false;
   }
 }
-

@@ -27,13 +27,14 @@ class FamilyChatMessage {
     'quickTag': quickTag,
   };
 
-  factory FamilyChatMessage.fromJson(Map<String, dynamic> json) => FamilyChatMessage(
-    id: json['id'] as String,
-    senderName: json['senderName'] as String,
-    senderRole: json['senderRole'] as String? ?? 'Member',
-    text: json['text'] as String,
-    timestamp: DateTime.parse(json['timestamp'] as String),
-    isMe: json['isMe'] as bool? ?? false,
-    quickTag: json['quickTag'] as String?,
-  );
+  factory FamilyChatMessage.fromJson(Map<String, dynamic> json) =>
+      FamilyChatMessage(
+        id: json['id'] as String,
+        senderName: json['senderName'] as String,
+        senderRole: json['senderRole'] as String? ?? 'Member',
+        text: json['text'] as String,
+        timestamp: DateTime.parse(json['timestamp'] as String),
+        isMe: json['isMe'] as bool? ?? false,
+        quickTag: json['quickTag'] as String?,
+      );
 }

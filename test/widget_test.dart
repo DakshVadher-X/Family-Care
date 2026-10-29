@@ -2,7 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:familycare/main.dart';
 
 void main() {
-  testWidgets('FamilyCare splash screen loads smoke test', (WidgetTester tester) async {
+  testWidgets('FamilyCare splash screen loads smoke test', (
+    WidgetTester tester,
+  ) async {
     // Build our app and trigger a frame.
     await tester.pumpWidget(const FamilyCareApp());
 

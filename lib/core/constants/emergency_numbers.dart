@@ -18,7 +18,8 @@ class EmergencyNumbers {
   static const EmergencyNumbers india = EmergencyNumbers(
     generalEmergency: '112',
     ambulance: '108',
-    poisonControl: null, // No single universal toll-free number - omitted to avoid inventing numbers
+    poisonControl:
+        null, // No single universal toll-free number - omitted to avoid inventing numbers
     regionName: 'India',
   );
 

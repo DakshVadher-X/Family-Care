@@ -23,9 +23,11 @@ class LocationResult {
     this.errorMessage,
   });
 
-  bool get isSuccess => status == LocationStatus.success && latitude != null && longitude != null;
+  bool get isSuccess =>
+      status == LocationStatus.success && latitude != null && longitude != null;
 
-  String get mapsUrl => isSuccess ? LocationService.mapsLink(latitude!, longitude!) : '';
+  String get mapsUrl =>
+      isSuccess ? LocationService.mapsLink(latitude!, longitude!) : '';
 
   String get coordinatesString => isSuccess
       ? '${latitude!.toStringAsFixed(4)}°, ${longitude!.toStringAsFixed(4)}°'
@@ -33,7 +35,8 @@ class LocationResult {
 }
 
 class LocationService {
-  static String mapsLink(double lat, double lng) => 'https://maps.google.com/?q=$lat,$lng';
+  static String mapsLink(double lat, double lng) =>
+      'https://maps.google.com/?q=$lat,$lng';
 
   static Future<LocationResult> getCurrentLocation() async {
     try {
@@ -59,7 +62,8 @@ class LocationService {
       if (permission == LocationPermission.deniedForever) {
         return const LocationResult(
           status: LocationStatus.permissionPermanentlyDenied,
-          errorMessage: 'Location permissions are permanently denied. Please enable them in system settings.',
+          errorMessage:
+              'Location permissions are permanently denied. Please enable them in system settings.',
         );
       }
 

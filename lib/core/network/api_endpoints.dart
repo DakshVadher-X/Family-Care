@@ -14,7 +14,8 @@ class ApiEndpoints {
   static const String medicines = '/api/medicines';
   static const String addMedicine = '/api/medicines/add';
   static const String scanMedicine = '/api/medicines/scan';
-  static String toggleMedicine(String id) => '/api/medicines/$id/toggle-status-api';
+  static String toggleMedicine(String id) =>
+      '/api/medicines/$id/toggle-status-api';
 
   // Appointments
   static const String appointments = '/api/appointments';

@@ -5,10 +5,7 @@ class PulseBackgroundPainter extends CustomPainter {
   final double animationValue; // 0.0 to 1.0 continuously
   final bool isDark;
 
-  PulseBackgroundPainter({
-    required this.animationValue,
-    this.isDark = true,
-  });
+  PulseBackgroundPainter({required this.animationValue, this.isDark = true});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -39,7 +36,8 @@ class PulseBackgroundPainter extends CustomPainter {
       double yOffset = 0.0;
       // Position pulse burst around screen center
       final relativeX = (x / width);
-      final pulseCenter = (animationValue * 1.4) - 0.2; // Move pulse across width
+      final pulseCenter =
+          (animationValue * 1.4) - 0.2; // Move pulse across width
       final distance = (relativeX - pulseCenter).abs();
 
       if (distance < 0.12) {
@@ -69,8 +67,9 @@ class PulseBackgroundPainter extends CustomPainter {
     // 3. Draw ambient floating particles representing family members node network
     final particleCount = 14;
     final particlePaint = Paint()
-      ..color = (isDark ? Colors.white : const Color(0xFF1E3A8A))
-          .withValues(alpha: 0.15)
+      ..color = (isDark ? Colors.white : const Color(0xFF1E3A8A)).withValues(
+        alpha: 0.15,
+      )
       ..style = PaintingStyle.fill;
 
     final linePaint = Paint()
@@ -81,8 +80,11 @@ class PulseBackgroundPainter extends CustomPainter {
     final List<Offset> points = [];
 
     for (int i = 0; i < particleCount; i++) {
-      final angle = (i * (2 * math.pi / particleCount)) + (animationValue * math.pi * 2 * 0.1);
-      final distRadius = 120.0 + math.sin(animationValue * math.pi * 2 + i) * 40.0;
+      final angle =
+          (i * (2 * math.pi / particleCount)) +
+          (animationValue * math.pi * 2 * 0.1);
+      final distRadius =
+          120.0 + math.sin(animationValue * math.pi * 2 + i) * 40.0;
       final px = center.dx + math.cos(angle) * distRadius;
       final py = center.dy + math.sin(angle * 1.5) * distRadius * 0.8;
       final pOffset = Offset(px, py);
@@ -105,6 +107,7 @@ class PulseBackgroundPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant PulseBackgroundPainter oldDelegate) {
-    return oldDelegate.animationValue != animationValue || oldDelegate.isDark != isDark;
+    return oldDelegate.animationValue != animationValue ||
+        oldDelegate.isDark != isDark;
   }
 }

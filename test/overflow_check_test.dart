@@ -12,7 +12,6 @@ import 'package:familycare/services/senior_mode_service.dart';
 import 'package:familycare/services/family_service.dart';
 import 'package:familycare/widgets/qr_health_passport_modal.dart';
 import 'package:familycare/widgets/ai_prescription_scanner_modal.dart';
-import 'package:familycare/services/mock_data.dart';
 
 void main() {
   setUp(() {
@@ -28,60 +27,99 @@ void main() {
   ];
 
   for (final size in sizes) {
-    testWidgets('Check overflow on SplashScreen at ${size.width}x${size.height}', (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'Check overflow on SplashScreen at ${size.width}x${size.height}',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      await tester.pumpWidget(const MaterialApp(home: SplashScreen()));
-      await tester.pump(const Duration(milliseconds: 500));
-    });
+        await tester.pumpWidget(const MaterialApp(home: SplashScreen()));
+        await tester.pump(const Duration(milliseconds: 500));
+      },
+    );
 
-    testWidgets('Check overflow on LoginScreen at ${size.width}x${size.height}', (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'Check overflow on LoginScreen at ${size.width}x${size.height}',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
-      await tester.pump(const Duration(milliseconds: 500));
-    });
+        await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
+        await tester.pump(const Duration(milliseconds: 500));
+      },
+    );
 
-    testWidgets('Check overflow on OnboardingScreen at ${size.width}x${size.height}', (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'Check overflow on OnboardingScreen at ${size.width}x${size.height}',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      await tester.pumpWidget(const MaterialApp(home: OnboardingScreen()));
-      await tester.pumpAndSettle();
-    });
+        await tester.pumpWidget(const MaterialApp(home: OnboardingScreen()));
+        await tester.pumpAndSettle();
+      },
+    );
 
-    testWidgets('Check overflow on EmergencyScreen at ${size.width}x${size.height}', (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'Check overflow on EmergencyScreen at ${size.width}x${size.height}',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      await tester.pumpWidget(const MaterialApp(home: EmergencyScreen()));
-      await tester.pumpAndSettle();
-    });
+        await tester.pumpWidget(const MaterialApp(home: EmergencyScreen()));
+        await tester.pumpAndSettle();
+      },
+    );
 
-    testWidgets('Check overflow on SettingsScreen at ${size.width}x${size.height}', (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'Check overflow on SettingsScreen at ${size.width}x${size.height}',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
-      await tester.pumpAndSettle();
-    });
+        await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+        await tester.pumpAndSettle();
+      },
+    );
 
     // Test all 4 tabs of HomeScreen
     for (int tabIndex = 0; tabIndex < 4; tabIndex++) {
-      testWidgets('Check overflow on HomeScreen tab $tabIndex at ${size.width}x${size.height}', (tester) async {
-        SeniorModeService.seniorModeNotifier.value = false;
+      testWidgets(
+        'Check overflow on HomeScreen tab $tabIndex at ${size.width}x${size.height}',
+        (tester) async {
+          SeniorModeService.seniorModeNotifier.value = false;
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
+          await tester.pumpAndSettle();
+
+          if (tabIndex > 0) {
+            final tabLabels = ['Today', 'Family', 'Appointments', 'Records'];
+            await tester.tap(find.text(tabLabels[tabIndex]));
+            await tester.pumpAndSettle();
+          }
+        },
+      );
+    }
+
+    // Test Senior Mode active on HomeScreen
+    testWidgets(
+      'Check overflow on HomeScreen Senior Mode at ${size.width}x${size.height}',
+      (tester) async {
+        SeniorModeService.seniorModeNotifier.value = true;
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.resetPhysicalSize);
@@ -90,69 +128,44 @@ void main() {
         await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
         await tester.pumpAndSettle();
 
-        if (tabIndex > 0) {
-          final tabLabels = [
-            'Today',
-            'Family',
-            'Appointments',
-            'Records',
-          ];
-          await tester.tap(find.text(tabLabels[tabIndex]));
-          await tester.pumpAndSettle();
-        }
-      });
-    }
-
-    // Test Senior Mode active on HomeScreen
-    testWidgets('Check overflow on HomeScreen Senior Mode at ${size.width}x${size.height}', (tester) async {
-      SeniorModeService.seniorModeNotifier.value = true;
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
-      await tester.pumpAndSettle();
-
-      expect(find.text('My Daily Pills'), findsOneWidget);
-      expect(find.text('SOS & Family'), findsOneWidget);
-    });
+        expect(find.text('My Daily Pills'), findsOneWidget);
+        expect(find.text('SOS & Family'), findsOneWidget);
+      },
+    );
 
     // Test QrHealthPassportModal
-    testWidgets('Check overflow on QrHealthPassportModal at ${size.width}x${size.height}', (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'Check overflow on QrHealthPassportModal at ${size.width}x${size.height}',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      final member = FamilyService.currentMembers.isNotEmpty
-          ? FamilyService.currentMembers.first
-          : MockDataStore.getInitialFamilyMembers().first;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: QrHealthPassportModal(member: member),
+        final member = FamilyService.currentMembers.first;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: QrHealthPassportModal(member: member)),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-    });
+        );
+        await tester.pumpAndSettle();
+      },
+    );
 
     // Test AiPrescriptionScannerModal
-    testWidgets('Check overflow on AiPrescriptionScannerModal at ${size.width}x${size.height}', (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'Check overflow on AiPrescriptionScannerModal at ${size.width}x${size.height}',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: AiPrescriptionScannerModal(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-    });
+        await tester.pumpWidget(
+          const MaterialApp(home: Scaffold(body: AiPrescriptionScannerModal())),
+        );
+        await tester.pumpAndSettle();
+      },
+    );
   }
 }

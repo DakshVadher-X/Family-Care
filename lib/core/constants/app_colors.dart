@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 class AppColors {
   // Rich Royal Sapphire & Medical Slate Palette (Executive Anti-Glare)
   static const Color primaryBlue = Color(0xFF2563EB); // Royal Medical Sapphire
-  static const Color primaryBlueDark = Color(0xFF60A5FA); // Luminous Sapphire Accent
+  static const Color primaryBlueDark = Color(
+    0xFF60A5FA,
+  ); // Luminous Sapphire Accent
   static const Color primaryHover = Color(0xFF1D4ED8); // Deep Cobalt Hover
 
   // Secondary Palette (Calming Healing Teal & Mineral)
@@ -14,7 +16,9 @@ class AppColors {
   static const Color softBlue = Color(0xFF1E3A8A); // Deep Slate Blue Tint
 
   // Backgrounds & Surfaces (Anti-Glare Clean Slate & Velvety Midnight Obsidian)
-  static const Color lightBg = Color(0xFFF6F8FB); // Clean, airy, calming clinic slate
+  static const Color lightBg = Color(
+    0xFFF6F8FB,
+  ); // Clean, airy, calming clinic slate
   static const Color darkBg = Color(0xFF0A0F1D); // Velvety Midnight Slate
   static const Color lightCard = Color(0xFFFFFFFF);
   static const Color darkCard = Color(0xFF131B2E); // Elevated Slate Card
@@ -35,7 +39,9 @@ class AppColors {
   static const Color info = Color(0xFF0284C7);
 
   // Borders
-  static const Color lightBorder = Color(0xFFE2E8F0); // Delicate Slate 200 (clean, subtle definition)
+  static const Color lightBorder = Color(
+    0xFFE2E8F0,
+  ); // Delicate Slate 200 (clean, subtle definition)
   static const Color darkBorder = Color(0xFF1E293B); // Slate 800
 
   // Gradients
@@ -46,7 +52,10 @@ class AppColors {
   );
 
   static const LinearGradient heroCardGradient = LinearGradient(
-    colors: [Color(0xFF1E40AF), Color(0xFF2563EB)], // Vibrant Executive Royal Sapphire
+    colors: [
+      Color(0xFF1E40AF),
+      Color(0xFF2563EB),
+    ], // Vibrant Executive Royal Sapphire
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
