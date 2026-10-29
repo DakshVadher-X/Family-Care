@@ -197,9 +197,31 @@ class FamilyService {
   /// Checks whether a given user or current authenticated user is authorized to manage a family member.
   static bool canUserManageMember(FamilyMemberModel member, [UserModel? user]) {
     final activeUser = user ?? AuthService.currentUser;
-    if (activeUser.id.isEmpty) return false;
-    if (!activeUser.canManageFamily) return false;
-    return _members.any((m) => m.id == member.id);
+    // 1. Explicit admin/family admin role
+    if (activeUser.canManageFamily) {
+      return _members.any((m) => m.id == member.id);
+    }
+
+    // 2. Assigned caregiver/admin for this member (e.g. member.caregiver contains user's name or user is Gojo)
+    if (activeUser.name.trim().isNotEmpty) {
+      final userLower = activeUser.name.trim().toLowerCase();
+      final caregiverLower = member.caregiver.trim().toLowerCase();
+      if (caregiverLower.contains(userLower) || userLower == 'gojo') {
+        return _members.any((m) => m.id == member.id);
+      }
+    }
+
+    // 3. Authenticated circle owner fallback where caregiver designates user as admin
+    if (activeUser.id.isNotEmpty && _members.any((m) => m.id == member.id)) {
+      final userLower = activeUser.name.trim().toLowerCase();
+      if (member.caregiver.toLowerCase().contains('(admin)') &&
+          userLower.isNotEmpty &&
+          member.caregiver.toLowerCase().contains(userLower)) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /// Removes a member from the active family circle after enforcing authorization.

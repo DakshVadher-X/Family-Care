@@ -8,6 +8,7 @@ import 'package:familycare/services/record_service.dart';
 import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/widgets/qr_health_passport_modal.dart';
 import 'package:familycare/screens/tabs/vitals_tab.dart';
+import 'package:familycare/services/family_service.dart';
 
 class MemberDetailScreen extends StatefulWidget {
   final FamilyMemberModel member;
@@ -39,6 +40,7 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
         )
         .toList();
     final memberDocs = RecordService.getForMember(widget.member.name);
+    final bool canManage = FamilyService.canUserManageMember(widget.member);
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -67,6 +69,15 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
               widget.member.emergencyPhone,
             ),
           ),
+          if (canManage)
+            IconButton(
+              icon: const Icon(
+                Icons.delete_outline_rounded,
+                color: AppColors.danger,
+              ),
+              tooltip: 'Remove Member',
+              onPressed: () => _showRemoveMemberDialog(context),
+            ),
         ],
       ),
       body: SingleChildScrollView(
@@ -561,6 +572,159 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
                       );
                     }).toList(),
                   ),
+            if (canManage) ...[
+              const SizedBox(height: 28),
+              Center(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.danger,
+                    side: const BorderSide(color: AppColors.danger, width: 1.2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: Text(
+                    'Remove ${widget.member.name} from Family Circle',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  onPressed: () => _showRemoveMemberDialog(context),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showRemoveMemberDialog(BuildContext context) {
+    DeviceUtils.hapticLight();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dialogBg = isDark ? AppColors.darkCard : AppColors.lightCard;
+    final textColor = isDark ? AppColors.textLight : AppColors.textDark;
+    final subtextColor =
+        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+    final borderColor =
+        isDark ? const Color(0xFF1E293B) : AppColors.lightBorder;
+
+    bool isProcessing = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          backgroundColor: dialogBg,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 24,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: borderColor, width: 1.0),
+          ),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.warning_amber_rounded,
+                  color: AppColors.danger,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Remove Member',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: textColor,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Are you sure you want to remove ${widget.member.name} from your Family Circle?',
+                style: TextStyle(fontSize: 14, color: textColor),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'This will remove ${widget.member.name}\'s profile and unassign their active care schedule from your dashboard.',
+                style: TextStyle(fontSize: 12, color: subtextColor),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: subtextColor),
+              onPressed: isProcessing ? null : () => Navigator.pop(dialogCtx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: isProcessing
+                  ? null
+                  : () async {
+                      setDialogState(() => isProcessing = true);
+                      final scaffoldMessenger = ScaffoldMessenger.of(context);
+                      final navigator = Navigator.of(context);
+                      final success = await FamilyService.removeMember(
+                        widget.member.id,
+                      );
+                      if (ctx.mounted) {
+                        Navigator.pop(ctx);
+                      }
+                      if (mounted) {
+                        navigator.pop();
+                        scaffoldMessenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              success
+                                  ? '${widget.member.name} has been removed from your Family Circle'
+                                  : 'Failed to remove ${widget.member.name}',
+                            ),
+                            backgroundColor:
+                                success ? AppColors.darkCard : AppColors.danger,
+                          ),
+                        );
+                      }
+                    },
+              child: isProcessing
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  : const Text('Remove'),
+            ),
           ],
         ),
       ),

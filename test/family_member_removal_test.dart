@@ -10,6 +10,7 @@ import 'package:familycare/services/record_service.dart';
 import 'package:familycare/services/mock_data.dart';
 import 'package:familycare/services/language_service.dart';
 import 'package:familycare/features/family/presentation/screens/family_tab.dart';
+import 'package:familycare/features/family/presentation/screens/member_detail_screen.dart';
 import 'package:familycare/features/dashboard/presentation/screens/dashboard_tab.dart';
 
 void main() {
@@ -136,6 +137,50 @@ void main() {
 
       expect(success, isFalse);
       expect(FamilyService.getMemberById('mem-1'), isNotNull);
+    });
+
+    testWidgets('Gojo (with role FAMILY_MEMBER) managing mom (caregiver: Gojo (Admin)) CAN see Remove Member button', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // User Gojo as shown in screenshots
+      AuthService.currentUserNotifier.value = const UserModel(
+        id: 'gojo-1',
+        name: 'Gojo',
+        email: 'gojo@familycare.app',
+        role: 'FAMILY_MEMBER',
+      );
+
+      // Add mom with Gojo (Admin) as caregiver
+      await FamilyService.addMember(
+        FamilyMemberModel(
+          id: 'mem-mom',
+          name: 'mom',
+          relation: 'Parent',
+          age: 58,
+          bloodType: 'B+',
+          condition: 'Under Evaluation',
+          allergies: const [],
+          caregiver: 'Gojo (Admin)',
+          status: 'Profile Active',
+          metric: 'Normal',
+          color: const Color(0xFF0D9488),
+          icon: Icons.person_rounded,
+        ),
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(body: FamilyTab()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Delete icon button is visible for mom's card
+      final deleteButtons = find.byIcon(Icons.delete_outline_rounded);
+      expect(deleteButtons, findsWidgets);
     });
   });
 
@@ -342,6 +387,27 @@ void main() {
       await tester.tapAt(const Offset(20, 20));
       await tester.pumpAndSettle();
       expect(find.text('Call Grandma Rose'), findsNothing);
+    });
+
+    testWidgets('MemberDetailScreen displays Remove Member buttons for authorized user', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final member = FamilyService.getMemberById('mem-1')!;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MemberDetailScreen(member: member),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Top bar trash icon and bottom outlined button are both present
+      final deleteIcons = find.byIcon(Icons.delete_outline_rounded);
+      expect(deleteIcons, findsWidgets);
+      expect(find.text('Remove Grandma Rose from Family Circle'), findsOneWidget);
     });
   });
 }

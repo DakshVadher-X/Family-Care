@@ -891,7 +891,6 @@ class _FamilyTabState extends State<FamilyTab> {
             ValueListenableBuilder<UserModel>(
               valueListenable: AuthService.currentUserNotifier,
               builder: (context, currentUser, _) {
-                final bool canManage = currentUser.canManageFamily;
                 return ValueListenableBuilder<List<FamilyMemberModel>>(
                   valueListenable: FamilyService.membersNotifier,
                   builder: (context, members, _) {
@@ -901,6 +900,11 @@ class _FamilyTabState extends State<FamilyTab> {
                       itemCount: members.length,
                       itemBuilder: (context, index) {
                         final member = members[index];
+                        final bool canManage =
+                            FamilyService.canUserManageMember(
+                              member,
+                              currentUser,
+                            );
                         return GestureDetector(
                           onTap: () {
                             DeviceUtils.hapticLight();
@@ -914,10 +918,7 @@ class _FamilyTabState extends State<FamilyTab> {
                           },
                           child: Container(
                             margin: const EdgeInsets.only(bottom: 14),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 12,
-                            ),
+                            padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
                               color: cardColor,
                               borderRadius: BorderRadius.circular(18),
@@ -937,147 +938,202 @@ class _FamilyTabState extends State<FamilyTab> {
                                 ),
                               ],
                             ),
-                            child: Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                CircleAvatar(
-                                  radius: 26,
-                                  backgroundColor: member.color.withValues(
-                                    alpha: 0.15,
-                                  ),
-                                  child: Icon(
-                                    member.icon,
-                                    color: member.color,
-                                    size: 28,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              member.name,
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 16,
-                                                color: textColor,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          StatusChip(
-                                            label: member.bloodType,
-                                            color: AppColors.danger,
-                                            isFilled: true,
-                                            fontSize: 12,
-                                          ),
-                                        ],
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 24,
+                                      backgroundColor: member.color.withValues(
+                                        alpha: 0.15,
                                       ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        '${member.relation} • Age ${member.age} • ${member.condition}',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: subtextColor,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                      child: Icon(
+                                        member.icon,
+                                        color: member.color,
+                                        size: 26,
                                       ),
-                                      const SizedBox(height: 4),
-                                      Row(
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
-                                          Expanded(
-                                            child: Text(
-                                              'Caregiver: ${member.caregiver}',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                                color: AppColors.secondaryTeal,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          GestureDetector(
-                                            onTap: () =>
-                                                _showAssignCaregiverDialog(
-                                                  member,
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  member.name,
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 16,
+                                                    color: textColor,
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                 ),
-                                            child: Text(
-                                              'assign'.tr,
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                color: AppColors.primaryBlue,
-                                                fontWeight: FontWeight.bold,
-                                                decoration:
-                                                    TextDecoration.underline,
                                               ),
+                                              const SizedBox(width: 8),
+                                              StatusChip(
+                                                label: member.bloodType,
+                                                color: AppColors.danger,
+                                                isFilled: true,
+                                                fontSize: 11,
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            '${member.relation} • Age ${member.age} • ${member.condition}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: subtextColor,
                                             ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
                                         ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          style: IconButton.styleFrom(
+                                            minimumSize: const Size(28, 28),
+                                            padding: const EdgeInsets.all(4),
+                                            tapTargetSize:
+                                                MaterialTapTargetSize.shrinkWrap,
+                                          ),
+                                          icon: const Icon(
+                                            Icons.chat_bubble_rounded,
+                                            color: AppColors.primaryBlue,
+                                            size: 19,
+                                          ),
+                                          tooltip: 'Family In-App Chat',
+                                          onPressed: () =>
+                                              _openFamilyChat(context, member.name),
+                                        ),
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          style: IconButton.styleFrom(
+                                            minimumSize: const Size(28, 28),
+                                            padding: const EdgeInsets.all(4),
+                                            tapTargetSize:
+                                                MaterialTapTargetSize.shrinkWrap,
+                                          ),
+                                          icon: const Icon(
+                                            Icons.phone_in_talk_rounded,
+                                            color: AppColors.secondaryTeal,
+                                            size: 19,
+                                          ),
+                                          tooltip: 'Call & Connect',
+                                          onPressed: () =>
+                                              _showCallingOptionsModal(
+                                                context,
+                                                member,
+                                              ),
+                                        ),
+                                        if (canManage)
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            style: IconButton.styleFrom(
+                                              minimumSize: const Size(28, 28),
+                                              padding: const EdgeInsets.all(4),
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize.shrinkWrap,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.delete_outline_rounded,
+                                              color: AppColors.danger,
+                                              size: 19,
+                                            ),
+                                            tooltip: 'Remove Member',
+                                            onPressed: () =>
+                                                _showRemoveMemberDialog(member),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? const Color(0xFF0F172A)
+                                        : const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: isDark
+                                          ? const Color(0xFF1E293B)
+                                          : const Color(0xFFE2E8F0),
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.shield_outlined,
+                                        size: 14,
+                                        color: AppColors.secondaryTeal,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text.rich(
+                                          TextSpan(
+                                            text: 'Caregiver: ',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: subtextColor,
+                                            ),
+                                            children: [
+                                              TextSpan(
+                                                text: member.caregiver,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                  color:
+                                                      AppColors.secondaryTeal,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      InkWell(
+                                        onTap: () =>
+                                            _showAssignCaregiverDialog(member),
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          child: Text(
+                                            'assign'.tr,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: AppColors.primaryBlue,
+                                              fontWeight: FontWeight.bold,
+                                              decoration:
+                                                  TextDecoration.underline,
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   ),
                                 ),
-                                const SizedBox(width: 4),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  style: IconButton.styleFrom(
-                                    minimumSize: const Size(26, 26),
-                                    padding: const EdgeInsets.all(2),
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  icon: const Icon(
-                                    Icons.chat_bubble_rounded,
-                                    color: AppColors.primaryBlue,
-                                    size: 19,
-                                  ),
-                                  tooltip: 'Family In-App Chat',
-                                  onPressed: () =>
-                                      _openFamilyChat(context, member.name),
-                                ),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  style: IconButton.styleFrom(
-                                    minimumSize: const Size(26, 26),
-                                    padding: const EdgeInsets.all(2),
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                  icon: const Icon(
-                                    Icons.phone_in_talk_rounded,
-                                    color: AppColors.secondaryTeal,
-                                    size: 19,
-                                  ),
-                                  tooltip: 'Call & Connect',
-                                  onPressed: () =>
-                                      _showCallingOptionsModal(context, member),
-                                ),
-                                if (canManage)
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    style: IconButton.styleFrom(
-                                      minimumSize: const Size(26, 26),
-                                      padding: const EdgeInsets.all(2),
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    icon: const Icon(
-                                      Icons.delete_outline_rounded,
-                                      color: AppColors.danger,
-                                      size: 19,
-                                    ),
-                                    tooltip: 'Remove Member',
-                                    onPressed: () =>
-                                        _showRemoveMemberDialog(member),
-                                  ),
                               ],
                             ),
                           ),
