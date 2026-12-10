@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:familycare/core/config/supabase_config.dart';
 import 'package:familycare/core/constants/app_colors.dart';
 import 'package:familycare/core/network/api_client.dart';
 import 'package:familycare/core/utils/device_utils.dart';
@@ -142,7 +141,7 @@ class OfflineVaultSheet extends StatelessWidget {
                 color: AppColors.success,
                 title: 'Automatic Background Sync',
                 desc:
-                    'When connection to the FamilyCare cloud (${SupabaseConfig.isConfigured ? SupabaseConfig.supabaseUrl : ApiClient.baseUrl}) is available, all offline actions synchronize seamlessly.',
+                    'When connection to the FamilyCare backend (${ApiClient.baseUrl}) is available, all offline actions synchronize seamlessly.',
                 textColor: textColor,
                 subtextColor: subtextColor,
                 isDark: isDark,
@@ -165,9 +164,7 @@ class OfflineVaultSheet extends StatelessWidget {
                         DeviceUtils.hapticLight();
                         final messenger = ScaffoldMessenger.of(context);
                         final isLive = await ApiClient.ping();
-                        final targetServer = SupabaseConfig.isConfigured
-                            ? 'Supabase'
-                            : ApiClient.baseUrl;
+                        final targetServer = ApiClient.baseUrl;
                         messenger.showSnackBar(
                           SnackBar(
                             content: Text(

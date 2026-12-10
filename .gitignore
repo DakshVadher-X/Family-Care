@@ -49,3 +49,6 @@ supabase_config.json
 
 lib.zip
 
+.neon
+node_modules/
+.env.local

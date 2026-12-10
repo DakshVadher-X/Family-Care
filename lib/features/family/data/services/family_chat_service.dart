@@ -1,19 +1,21 @@
+import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/material.dart';
+
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:familycare/core/config/supabase_config.dart';
-import 'package:familycare/core/constants/app_config.dart';
-import 'package:familycare/core/database/supabase_tables.dart';
+
+import 'package:familycare/core/constants/sync_tables.dart';
+import 'package:familycare/core/network/api_client.dart';
+import 'package:familycare/core/network/api_endpoints.dart';
+import 'package:familycare/core/utils/id_utils.dart';
+import 'package:familycare/features/auth/data/services/auth_service.dart';
 import 'package:familycare/models/family_chat_message.dart';
-import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/sync_queue_service.dart';
 
 class FamilyChatService {
   static String get _prefKey {
     final uid = AuthService.currentUser.id;
-    return uid.isNotEmpty
-        ? 'fc_family_chat_messages_v1_$uid'
-        : 'fc_family_chat_messages_v1';
+    return uid.isNotEmpty ? 'fc_family_chat_messages_$uid' : 'fc_family_chat_messages';
   }
 
   static final ValueNotifier<List<FamilyChatMessage>> messagesNotifier =
@@ -22,82 +24,65 @@ class FamilyChatService {
   static Future<void> init() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_prefKey);
-
-      if (raw != null) {
-        final List<dynamic> decoded = jsonDecode(raw) as List<dynamic>;
+      final jsonStr = prefs.getString(_prefKey);
+      if (jsonStr != null && jsonStr.isNotEmpty) {
+        final decoded = jsonDecode(jsonStr) as List;
         messagesNotifier.value = decoded
-            .map(
-              (item) =>
-                  FamilyChatMessage.fromJson(item as Map<String, dynamic>),
-            )
+            .map((e) => FamilyChatMessage.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList();
-      } else if (AppConfig.kSeedDemoData) {
-        final now = DateTime.now();
-        final currentUserName = AuthService.currentUser.name.isNotEmpty
-            ? AuthService.currentUser.name
-            : 'Family Admin';
-        messagesNotifier.value = [
-          FamilyChatMessage(
-            id: 'msg-1',
-            senderName: 'Family Caregiver',
-            senderRole: 'Senior Caregiver',
-            text:
-                'Good morning everyone! Health vitals telemetry is synchronized.',
-            timestamp: now.subtract(const Duration(minutes: 50)),
-            isMe: false,
-            quickTag: 'Vitals Sync',
-          ),
-          FamilyChatMessage(
-            id: 'msg-2',
-            senderName: currentUserName,
-            senderRole: 'Family Admin',
-            text: 'Welcome to FamilyCare Health Circle.',
-            timestamp: now.subtract(const Duration(minutes: 42)),
-            isMe: true,
-          ),
-        ];
-        await _persist();
       } else {
         messagesNotifier.value = [];
       }
-    } catch (e) {
-      debugPrint('FamilyChatService: init error: $e');
-      messagesNotifier.value = [];
-    }
 
-    if (SupabaseConfig.isConfigured && AuthService.currentUser.id.isNotEmpty) {
-      fetchMessages();
+      if (ApiClient.baseUrl.isNotEmpty && AuthService.currentUser.id.isNotEmpty) {
+        unawaited(fetchMessages());
+      }
+    } catch (e) {
+      debugPrint('FamilyChatService init error: $e');
     }
   }
 
-  static Future<List<FamilyChatMessage>> fetchMessages() async {
-    final userId = AuthService.currentUser.id;
-    if (SupabaseConfig.isConfigured && userId.isNotEmpty) {
-      try {
-        final List<dynamic> rows = await SupabaseConfig.client
-            .from(SupabaseTables.familyChat)
-            .select()
-            .order('timestamp', ascending: true);
+  static FamilyChatMessage _fromApiDto(Map<String, dynamic> dto) {
+    final rawRole = dto['senderRole']?.toString() ?? 'Family Member';
+    final friendlyRole = rawRole == 'FAMILY_ADMIN'
+        ? 'Family Admin'
+        : (rawRole == 'CAREGIVER' ? 'Caregiver' : 'Family Member');
+    return FamilyChatMessage(
+      id: dto['id']?.toString() ?? IdUtils.newUuid(),
+      senderName: dto['senderName']?.toString() ?? 'Family Member',
+      senderRole: friendlyRole,
+      text: dto['body']?.toString() ?? '',
+      timestamp: DateTime.tryParse(dto['createdAt']?.toString() ?? '') ?? DateTime.now(),
+      isMe: dto['ownMessage'] == true,
+    );
+  }
 
-        if (rows.isNotEmpty) {
-          final list = rows
-              .map(
-                (row) => SupabaseTables.familyChatFromRow(
-                  row as Map<String, dynamic>,
-                  userId,
-                ),
-              )
+  static Future<List<FamilyChatMessage>> fetchMessages() async {
+    try {
+      final userId = AuthService.currentUser.id;
+      final token = await AuthService.getSessionToken();
+      if (ApiClient.baseUrl.isNotEmpty && userId.isNotEmpty && token != null && token.isNotEmpty) {
+        final res = await ApiClient.requestDetailed(ApiEndpoints.chatMessages, token: token);
+        if (res.isSuccess && res.data is Map && res.data['messages'] is List) {
+          final serverItems = (res.data['messages'] as List)
+              .map((e) => _fromApiDto(Map<String, dynamic>.from(e as Map)))
               .toList();
-          messagesNotifier.value = list;
+          final serverIds = serverItems.map((m) => m.id).toSet();
+          final pendingLocalIds = SyncQueueService.pendingRecordIdsForTable(SyncTables.familyChat);
+          for (final local in messagesNotifier.value) {
+            if (!serverIds.contains(local.id) && pendingLocalIds.contains(local.id)) {
+              serverItems.add(local);
+            }
+          }
+          serverItems.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+          messagesNotifier.value = serverItems;
           await _persist();
-          return list;
         }
-      } catch (e) {
-        debugPrint('FamilyChatService: fetchMessages error: $e');
       }
+    } catch (e) {
+      debugPrint('FamilyChatService: fetchMessages error (keeping local cache): $e');
     }
-    return messagesNotifier.value;
+    return List.from(messagesNotifier.value);
   }
 
   static Future<void> sendMessage(
@@ -105,21 +90,19 @@ class FamilyChatService {
     String? quickTag,
     String? targetMember,
   }) async {
-    if (text.trim().isEmpty) return;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
 
-    final currentUser = AuthService.currentUser;
-    final senderName = currentUser.name.isNotEmpty
-        ? currentUser.name
-        : 'Family Member';
-    final senderRole = currentUser.role.isNotEmpty
-        ? currentUser.role.replaceAll('_', ' ')
-        : 'Family Admin';
-
+    final bodyText = quickTag != null && quickTag.trim().isNotEmpty
+        ? '[${quickTag.trim()}] $trimmed'
+        : trimmed;
+    final current = AuthService.currentUser;
+    final localId = IdUtils.newUuid();
     final newMsg = FamilyChatMessage(
-      id: IdUtils.newUuid(),
-      senderName: senderName,
-      senderRole: senderRole,
-      text: text.trim(),
+      id: localId,
+      senderName: current.name.isNotEmpty ? current.name : 'You',
+      senderRole: current.role.isNotEmpty ? current.role : 'Family Admin',
+      text: bodyText,
       timestamp: DateTime.now(),
       isMe: true,
       quickTag: quickTag,
@@ -128,58 +111,61 @@ class FamilyChatService {
     messagesNotifier.value = [...messagesNotifier.value, newMsg];
     await _persist();
 
-    final userId = currentUser.id;
-    if (userId.isNotEmpty) {
-      final row = SupabaseTables.familyChatToRow(newMsg, userId);
-
-      if (SupabaseConfig.isConfigured) {
-        SupabaseConfig.client
-            .from(SupabaseTables.familyChat)
-            .upsert(row, onConflict: 'id')
-            .catchError((e) {
-              debugPrint('FamilyChatService: sendMessage remote error: $e');
-              SyncQueueService.enqueue(
-                table: SupabaseTables.familyChat,
-                action: 'upsert',
-                payload: row,
-                recordId: newMsg.id,
-              );
-            });
-      } else {
-        SyncQueueService.enqueue(
-          table: SupabaseTables.familyChat,
-          action: 'upsert',
-          payload: row,
-          recordId: newMsg.id,
-        );
+    final token = await AuthService.getSessionToken();
+    if (ApiClient.baseUrl.isNotEmpty && token != null && token.isNotEmpty) {
+      final res = await ApiClient.requestDetailed(
+        ApiEndpoints.chatMessages,
+        method: 'POST',
+        body: {'body': bodyText},
+        token: token,
+      );
+      if (res.isSuccess && res.data is Map) {
+        final serverMsg = _fromApiDto(Map<String, dynamic>.from(res.data as Map));
+        final list = List<FamilyChatMessage>.from(messagesNotifier.value);
+        final idx = list.indexWhere((m) => m.id == localId);
+        if (idx != -1) {
+          list[idx] = serverMsg;
+          messagesNotifier.value = list;
+          await _persist();
+        }
+        SyncQueueService.lastOperationQueuedOffline = false;
+        return;
       }
+      if (!res.isNetworkError) return;
     }
+
+    await SyncQueueService.enqueue(
+      table: SyncTables.familyChat,
+      action: 'upsert',
+      recordId: localId,
+      payload: {'body': bodyText},
+    );
   }
 
   static Future<void> _persist() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final encoded = jsonEncode(
-        messagesNotifier.value.map((m) => m.toJson()).toList(),
+      await prefs.setString(
+        _prefKey,
+        jsonEncode(messagesNotifier.value.map((m) => m.toJson()).toList()),
       );
-      await prefs.setString(_prefKey, encoded);
     } catch (e) {
-      debugPrint('FamilyChatService: persist error: $e');
+      debugPrint('FamilyChatService persist error: $e');
     }
+  }
+
+  static void resetMemory() {
+    messagesNotifier.value = [];
   }
 
   static Future<void> clearHistory() async {
     messagesNotifier.value = [];
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_prefKey);
-    } catch (e) {
-      debugPrint('FamilyChatService: clearHistory error: $e');
-    }
+    await _persist();
   }
 
-  /// Wipe all local family chat data
-  static Future<void> clearData() async {
-    await clearHistory();
+  static Future<void> clearData({bool deleteStorage = true}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (deleteStorage) await prefs.remove(_prefKey);
+    resetMemory();
   }
 }

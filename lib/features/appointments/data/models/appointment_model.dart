@@ -19,7 +19,7 @@ class AppointmentModel {
     required this.clinicAddress,
     this.status = 'UPCOMING',
     required this.memberTarget,
-    this.phone = '+1 (555) 234-5678',
+    this.phone = '',
     this.reminder = '1 day before',
     this.reminderChannel = 'Notification',
     this.scheduledAt,
@@ -34,7 +34,7 @@ class AppointmentModel {
       clinicAddress: json['clinicAddress']?.toString() ?? 'HealthSphere Clinic',
       status: json['status']?.toString() ?? 'UPCOMING',
       memberTarget: json['memberTarget']?.toString() ?? 'Family Member',
-      phone: json['phone']?.toString() ?? '+1 (555) 234-5678',
+      phone: json['phone']?.toString() ?? '',
       reminder: json['reminder']?.toString() ?? '1 day before',
       reminderChannel: json['reminderChannel']?.toString() ?? 'Notification',
       scheduledAt: json['scheduledAt'] != null

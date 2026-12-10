@@ -11,6 +11,8 @@ import 'package:familycare/services/medicine_safety_service.dart';
 import 'package:familycare/services/medicine_scan_service.dart';
 import 'package:familycare/services/medicine_service.dart';
 import 'package:familycare/services/senior_mode_service.dart';
+import 'package:familycare/services/sync_queue_service.dart';
+import 'package:familycare/core/utils/id_utils.dart';
 
 enum _ScanStep { selectMember, capture, analyzing, failedOcr, confirmEdit }
 
@@ -256,7 +258,9 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
           if (year == now.year && month < now.month) return true;
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('AiPrescriptionScannerModal._isExpired: $e');
+    }
     return false;
   }
 
@@ -318,7 +322,10 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
 
     setState(() => _isSaving = true);
 
-    final targetMember = _selectedMember?.name ?? 'Grandma Rose';
+    final targetMember = _selectedMember?.name ??
+        (FamilyService.currentMembers.isNotEmpty
+            ? FamilyService.currentMembers.first.name
+            : 'Family Member');
     final targetMemberId = _selectedMember?.id;
     final medName = _nameController.text.trim();
     final dosage = _dosageController.text.trim().isNotEmpty
@@ -330,7 +337,7 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
     final stock = int.tryParse(_stockController.text.trim()) ?? 30;
 
     final newMed = MedicineModel(
-      id: 'med-${DateTime.now().millisecondsSinceEpoch}',
+      id: IdUtils.newUuid(),
       name: medName,
       dosage: dosage,
       time: _formatTimeOfDay(_selectedTime),
@@ -345,30 +352,43 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
           : 0xFF2563EB,
     );
 
-    await MedicineService.addMedicine(newMed);
-    DeviceUtils.hapticSuccess();
+    final success = await MedicineService.addMedicine(newMed);
 
     if (!mounted) return;
-    Navigator.pop(context);
-    widget.onScanComplete?.call();
+    if (success) {
+      DeviceUtils.hapticSuccess();
+      Navigator.pop(context);
+      widget.onScanComplete?.call();
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: AppColors.success,
-        content: Row(
-          children: [
-            const Icon(Icons.check_circle_rounded, color: Colors.white),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '$medName (${'scan_saved_success'.tr})',
-                style: const TextStyle(fontWeight: FontWeight.bold),
+      final msg = SyncQueueService.lastOperationQueuedOffline
+          ? 'Saved on this device. Will upload when possible.'
+          : '$medName (${'scan_saved_success'.tr})';
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.success,
+          content: Row(
+            children: [
+              const Icon(Icons.check_circle_rounded, color: Colors.white),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  msg,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    } else {
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save. Please try again.'),
+        ),
+      );
+    }
   }
 
   void _onBackPressed() {
@@ -962,12 +982,14 @@ class _AiPrescriptionScannerModalState extends State<AiPrescriptionScannerModal>
               ),
             ),
             const SizedBox(width: 12),
-            Text(
-              'scan_analyzing'.tr,
-              style: TextStyle(
-                fontSize: isSenior ? 16 : 14,
-                fontWeight: FontWeight.bold,
-                color: textColor,
+            Flexible(
+              child: Text(
+                'scan_analyzing'.tr,
+                style: TextStyle(
+                  fontSize: isSenior ? 16 : 14,
+                  fontWeight: FontWeight.bold,
+                  color: textColor,
+                ),
               ),
             ),
           ],

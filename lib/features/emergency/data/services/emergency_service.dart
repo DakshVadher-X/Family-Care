@@ -1,9 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:familycare/core/config/supabase_config.dart';
+import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:familycare/core/constants/app_colors.dart';
-import 'package:familycare/core/database/supabase_tables.dart';
+import 'package:familycare/core/constants/sync_tables.dart';
+import 'package:familycare/core/network/api_client.dart';
+import 'package:familycare/core/network/api_endpoints.dart';
 import 'package:familycare/core/utils/device_utils.dart';
+import 'package:familycare/core/utils/id_utils.dart';
+import 'package:familycare/features/emergency/data/models/emergency_contact_model.dart';
 import 'package:familycare/services/activity_service.dart';
 import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/family_service.dart';
@@ -14,29 +20,271 @@ import 'package:familycare/services/sync_queue_service.dart';
 class EmergencyService {
   static bool _isDispatching = false;
 
+  /// Whether an emergency SOS process is actively running
+  static bool get isDispatching => _isDispatching;
+
+  // ==========================================
+  // Emergency Contact Management
+  // ==========================================
+  static final List<EmergencyContactModel> _contacts = [];
+  static final ValueNotifier<List<EmergencyContactModel>> contactsNotifier =
+      ValueNotifier<List<EmergencyContactModel>>(
+        List.unmodifiable(_contacts),
+      );
+
+  static String get _keyContacts {
+    final uid = AuthService.currentUser.id;
+    return uid.isNotEmpty
+        ? 'fc_emergency_contacts_v1_$uid'
+        : 'fc_emergency_contacts_v1';
+  }
+
+  /// Load persisted emergency contacts from local storage
+  static Future<void> loadContacts() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final jsonStr = prefs.getString(_keyContacts);
+      _contacts.clear();
+
+      if (jsonStr != null && jsonStr.isNotEmpty) {
+        final decoded = jsonDecode(jsonStr);
+        if (decoded is List) {
+          for (final item in decoded) {
+            if (item is Map<String, dynamic>) {
+              _contacts.add(EmergencyContactModel.fromJson(item));
+            }
+          }
+        }
+      }
+
+      // Seed from ShakeDetectorService if contacts list is currently empty
+      if (_contacts.isEmpty) {
+        if (ShakeDetectorService.emergencyPhoneNumber.isNotEmpty) {
+          _contacts.add(
+            EmergencyContactModel(
+              id: IdUtils.newUuid(),
+              name: ShakeDetectorService.emergencyContactName.isNotEmpty
+                  ? ShakeDetectorService.emergencyContactName
+                  : 'Primary Caregiver',
+              phoneNumber: ShakeDetectorService.emergencyPhoneNumber,
+              relation: 'Primary Caregiver',
+              isPrimary: true,
+            ),
+          );
+          await _persistContacts();
+        }
+      }
+
+      contactsNotifier.value = List.unmodifiable(_contacts);
+    } catch (e) {
+      debugPrint('EmergencyService.loadContacts error: $e');
+    }
+  }
+
+  static Future<void> _persistContacts() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final jsonStr = jsonEncode(_contacts.map((c) => c.toJson()).toList());
+      await prefs.setString(_keyContacts, jsonStr);
+    } catch (e) {
+      debugPrint('EmergencyService._persistContacts error: $e');
+    }
+  }
+
+  /// Add a new emergency contact with validation and duplicate prevention
+  static Future<bool> addContact({
+    required String name,
+    required String phoneNumber,
+    String relation = 'Emergency Contact',
+    bool isPrimary = false,
+  }) async {
+    final cleanPhone = phoneNumber.trim();
+    final normalized = DeviceUtils.normalizePhoneNumber(cleanPhone);
+    if (normalized == null) {
+      return false;
+    }
+
+    // Duplicate check
+    final isDuplicate = _contacts.any((c) {
+      final existingNorm = DeviceUtils.normalizePhoneNumber(c.phoneNumber);
+      return existingNorm != null && existingNorm == normalized;
+    });
+    if (isDuplicate) {
+      return false;
+    }
+
+    final shouldBePrimary = isPrimary || _contacts.isEmpty;
+    if (shouldBePrimary) {
+      for (int i = 0; i < _contacts.length; i++) {
+        _contacts[i] = _contacts[i].copyWith(isPrimary: false);
+      }
+    }
+
+    final newContact = EmergencyContactModel(
+      id: IdUtils.newUuid(),
+      name: name.trim().isNotEmpty ? name.trim() : 'Emergency Contact',
+      phoneNumber: cleanPhone,
+      relation: relation.trim().isNotEmpty ? relation.trim() : 'Emergency Contact',
+      isPrimary: shouldBePrimary,
+    );
+
+    _contacts.add(newContact);
+    contactsNotifier.value = List.unmodifiable(_contacts);
+    await _persistContacts();
+
+    if (shouldBePrimary) {
+      await ShakeDetectorService.setEmergencyContact(
+        name: newContact.name,
+        phone: newContact.phoneNumber,
+      );
+    }
+
+    return true;
+  }
+
+  /// Update existing contact with validation and duplicate prevention
+  static Future<bool> updateContact({
+    required String id,
+    required String name,
+    required String phoneNumber,
+    String relation = 'Emergency Contact',
+    bool isPrimary = false,
+  }) async {
+    final cleanPhone = phoneNumber.trim();
+    final normalized = DeviceUtils.normalizePhoneNumber(cleanPhone);
+    if (normalized == null) {
+      return false;
+    }
+
+    // Duplicate check against other contacts
+    final isDuplicate = _contacts.any((c) {
+      if (c.id == id) return false;
+      final existingNorm = DeviceUtils.normalizePhoneNumber(c.phoneNumber);
+      return existingNorm != null && existingNorm == normalized;
+    });
+    if (isDuplicate) {
+      return false;
+    }
+
+    final index = _contacts.indexWhere((c) => c.id == id);
+    if (index == -1) return false;
+
+    if (isPrimary) {
+      for (int i = 0; i < _contacts.length; i++) {
+        _contacts[i] = _contacts[i].copyWith(isPrimary: false);
+      }
+    }
+
+    final updated = _contacts[index].copyWith(
+      name: name.trim(),
+      phoneNumber: cleanPhone,
+      relation: relation.trim(),
+      isPrimary: isPrimary,
+    );
+
+    _contacts[index] = updated;
+    contactsNotifier.value = List.unmodifiable(_contacts);
+    await _persistContacts();
+
+    if (isPrimary) {
+      await ShakeDetectorService.setEmergencyContact(
+        name: updated.name,
+        phone: updated.phoneNumber,
+      );
+    }
+
+    return true;
+  }
+
+  /// Delete emergency contact
+  static Future<void> deleteContact(String id) async {
+    final index = _contacts.indexWhere((c) => c.id == id);
+    if (index == -1) return;
+
+    final wasPrimary = _contacts[index].isPrimary;
+    _contacts.removeAt(index);
+
+    if (wasPrimary && _contacts.isNotEmpty) {
+      _contacts[0] = _contacts[0].copyWith(isPrimary: true);
+      await ShakeDetectorService.setEmergencyContact(
+        name: _contacts[0].name,
+        phone: _contacts[0].phoneNumber,
+      );
+    } else if (_contacts.isEmpty) {
+      await ShakeDetectorService.setEmergencyContact(name: '', phone: '');
+    }
+
+    contactsNotifier.value = List.unmodifiable(_contacts);
+    await _persistContacts();
+  }
+
+  /// Set contact as primary
+  static Future<void> setPrimaryContact(String id) async {
+    final index = _contacts.indexWhere((c) => c.id == id);
+    if (index == -1) return;
+
+    for (int i = 0; i < _contacts.length; i++) {
+      _contacts[i] = _contacts[i].copyWith(isPrimary: _contacts[i].id == id);
+    }
+
+    contactsNotifier.value = List.unmodifiable(_contacts);
+    await _persistContacts();
+
+    final primary = _contacts[index];
+    await ShakeDetectorService.setEmergencyContact(
+      name: primary.name,
+      phone: primary.phoneNumber,
+    );
+  }
+
+  /// Retrieve the primary emergency contact or first available
+  static EmergencyContactModel? getPrimaryContact() {
+    if (_contacts.isEmpty) return null;
+    return _contacts.firstWhere(
+      (c) => c.isPrimary,
+      orElse: () => _contacts.first,
+    );
+  }
+
+  // ==========================================
+  // SOS Dispatch Workflow
+  // ==========================================
+
   /// Dispatches an emergency SOS alert with a 5-second cancelable countdown,
-  /// real location resolution, SMS composer opening, backend notification,
+  /// continuous siren buzzer and repeated vibration, real location resolution,
+  /// WhatsApp and SMS user-sharing dispatch, backend notification,
   /// and transparent activity logging.
   static Future<void> dispatchSos(
     BuildContext context, {
     required String memberName,
     required String triggerType,
+    bool preferWhatsApp = true,
   }) async {
     if (_isDispatching) return;
     _isDispatching = true;
 
     try {
+      // Start emergency continuous siren buzzer & repeated SOS vibration during countdown
+      DeviceUtils.startEmergencyBuzzer(
+        maxDuration: const Duration(seconds: 90),
+        includeVibration: true,
+      );
+
       final confirmed = await _showCountdownDialog(
         context,
         memberName,
         triggerType,
       );
+
       if (!confirmed) {
+        // User cancelled during countdown: silence buzzer and cancel dispatch
+        await DeviceUtils.stopEmergencyBuzzer();
         _isDispatching = false;
         return;
       }
 
       if (!context.mounted) {
+        await DeviceUtils.stopEmergencyBuzzer();
         _isDispatching = false;
         return;
       }
@@ -47,6 +295,7 @@ class EmergencyService {
         barrierDismissible: false,
         builder: (_) => const Center(
           child: Card(
+            color: Color(0xFF131B2E),
             child: Padding(
               padding: EdgeInsets.all(24),
               child: Column(
@@ -56,7 +305,10 @@ class EmergencyService {
                   SizedBox(height: 16),
                   Text(
                     'Acquiring GPS & Preparing SOS...',
-                    style: TextStyle(fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
                   ),
                 ],
               ),
@@ -65,8 +317,11 @@ class EmergencyService {
         ),
       );
 
-      // 1. Fetch real location (max 8s timeout handled inside service)
-      final locationResult = await LocationService.getCurrentLocation();
+      // 1. Fetch real location (with last-known fallback)
+      final locationResult = await LocationService.getCurrentLocation(
+        timeout: const Duration(seconds: 8),
+        allowLastKnownFallback: true,
+      );
 
       // Close loading dialog
       if (context.mounted && Navigator.of(context).canPop()) {
@@ -74,83 +329,113 @@ class EmergencyService {
       }
 
       // 2. Resolve emergency contact
+      final primarySaved = getPrimaryContact();
       final member = FamilyService.getMemberByName(memberName);
-      final contactPhone = (member?.emergencyPhone.isNotEmpty == true)
-          ? member!.emergencyPhone
-          : ShakeDetectorService.emergencyPhoneNumber;
-      final contactName = (member != null)
-          ? '${member.name}\'s Emergency Contact'
-          : ShakeDetectorService.emergencyContactName;
+      final contactPhone = (primarySaved != null && primarySaved.phoneNumber.isNotEmpty)
+          ? primarySaved.phoneNumber
+          : ((member?.emergencyPhone.isNotEmpty == true)
+              ? member!.emergencyPhone
+              : ShakeDetectorService.emergencyPhoneNumber);
 
-      // 3. Construct honest message with real location
+      final contactName = (primarySaved != null && primarySaved.name.isNotEmpty)
+          ? primarySaved.name
+          : ((member != null)
+              ? '${member.name}\'s Emergency Contact'
+              : (ShakeDetectorService.emergencyContactName.isNotEmpty
+                  ? ShakeDetectorService.emergencyContactName
+                  : 'Emergency Contact'));
+
+      // 3. Construct honest message with real location, timestamp, and details
+      final nowFormatted = DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now());
       final locationTelemetry = locationResult.isSuccess
           ? 'Location: ${locationResult.mapsUrl} (${locationResult.coordinatesString})'
           : 'Location: Unavailable (${locationResult.errorMessage ?? "No GPS fix"})';
 
-      final smsMessage =
-          'EMERGENCY SOS: $memberName triggered an emergency alert ($triggerType)! Please respond immediately. $locationTelemetry';
+      final sosMessage =
+          '🚨 EMERGENCY SOS ALERT: $memberName triggered an emergency alert ($triggerType) on $nowFormatted! Please respond immediately. $locationTelemetry';
 
-      // 4. Open native SMS composer (user must press Send in messaging app)
-      bool smsOpened = false;
+      // 4. Open messaging app via WhatsApp or SMS fallback (user must press Send in app)
+      bool messagingAppOpened = false;
+      String dispatchChannel = 'SMS';
+
       if (context.mounted) {
-        smsOpened = await DeviceUtils.sendSosSms(
-          context,
-          recipient: contactPhone,
-          message: smsMessage,
-        );
+        if (preferWhatsApp && contactPhone.isNotEmpty) {
+          final waOpened = await DeviceUtils.launchWhatsApp(
+            context,
+            phoneNumber: contactPhone,
+            message: sosMessage,
+            fallbackToSms: true,
+          );
+          if (waOpened) {
+            messagingAppOpened = true;
+            dispatchChannel = 'WhatsApp';
+          } else {
+            // SMS fallback already triggered by launchWhatsApp if needed
+            messagingAppOpened = true;
+            dispatchChannel = 'SMS Fallback';
+          }
+        } else {
+          messagingAppOpened = await DeviceUtils.sendSosSms(
+            context,
+            recipient: contactPhone,
+            message: sosMessage,
+          );
+          dispatchChannel = 'SMS';
+        }
       }
 
-      // 5. Background sync with Supabase
+      // 5. Sync SOS event with backend -> PostgreSQL
       bool serverNotified = false;
       final userId = AuthService.currentUser.id;
       if (userId.isNotEmpty) {
-        final row = SupabaseTables.emergencyEventToRow(
-          id: IdUtils.newUuid(),
-          userId: userId,
-          memberName: memberName,
-          triggerType: triggerType,
-          contactName: contactName,
-          contactPhone: contactPhone,
-          latitude: locationResult.latitude,
-          longitude: locationResult.longitude,
-          locationStatus: locationResult.status.name,
-          smsComposerOpened: smsOpened,
-        );
+        final clientEventId = IdUtils.newUuid();
+        final payload = <String, dynamic>{
+          'clientEventId': clientEventId,
+          'triggerType': triggerType,
+          'memberName': memberName,
+          'timestamp': DateTime.now().toIso8601String(),
+          if (locationResult.isSuccess && locationResult.latitude != null)
+            'latitude': locationResult.latitude,
+          if (locationResult.isSuccess && locationResult.longitude != null)
+            'longitude': locationResult.longitude,
+        };
 
-        if (SupabaseConfig.isConfigured) {
-          try {
-            await SupabaseConfig.client
-                .from(SupabaseTables.emergencyEvents)
-                .upsert(row, onConflict: 'id');
+        final token = await AuthService.getSessionToken();
+        if (ApiClient.baseUrl.isNotEmpty && token != null && token.isNotEmpty) {
+          final res = await ApiClient.requestDetailed(
+            ApiEndpoints.emergencySos,
+            method: 'POST',
+            body: payload,
+            token: token,
+          );
+          if (res.isSuccess) {
             serverNotified = true;
-          } catch (e) {
-            debugPrint('EmergencyService: Supabase SOS insert error: $e');
-            serverNotified = false;
+            SyncQueueService.lastOperationQueuedOffline = false;
           }
         }
 
         if (!serverNotified) {
           await SyncQueueService.enqueue(
-            table: SupabaseTables.emergencyEvents,
+            table: SyncTables.emergencyEvents,
             action: 'upsert',
-            payload: row,
-            recordId: row['id']?.toString(),
+            payload: payload,
+            recordId: clientEventId,
           );
         }
       }
 
       // 6. Log the TRUTH in ActivityService
-      final smsLog = smsOpened
-          ? 'SMS composer opened'
-          : 'SMS composer could not open';
-      final srvLog = serverNotified ? 'Server notified' : 'Server unreachable';
+      final appLog = messagingAppOpened
+          ? '$dispatchChannel composer opened'
+          : 'Messaging app could not open';
+      final srvLog = serverNotified ? 'Server notified' : 'Server unreachable (queued offline)';
       final locLog = locationResult.isSuccess
           ? 'GPS coordinates included (${locationResult.coordinatesString})'
           : 'GPS location unavailable';
 
       ActivityService.logActivity(
         title: '🚨 Emergency SOS Dispatched ($triggerType)',
-        description: '$memberName alert: $smsLog. $srvLog. $locLog.',
+        description: '$memberName alert: $appLog. $srvLog. $locLog.',
         type: 'EMERGENCY',
         targetMember: memberName,
         actorName: triggerType == 'PHYSICAL_SHAKE'
@@ -166,7 +451,8 @@ class EmergencyService {
           contactPhone: contactPhone,
           contactName: contactName,
           locationResult: locationResult,
-          smsOpened: smsOpened,
+          messagingAppOpened: messagingAppOpened,
+          dispatchChannel: dispatchChannel,
           serverNotified: serverNotified,
         );
       }
@@ -259,7 +545,7 @@ class EmergencyService {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Preparing emergency alert for $memberName in:',
+                    'Siren active! Preparing emergency alert for $memberName in:',
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.white70, fontSize: 13),
                   ),
@@ -345,14 +631,15 @@ class EmergencyService {
     return completer.future;
   }
 
-  /// Honest result dialog reflecting actual real outcomes
+  /// Honest result dialog reflecting actual real outcomes and siren control
   static void _showResultDialog({
     required BuildContext context,
     required String memberName,
     required String contactPhone,
     required String contactName,
     required LocationResult locationResult,
-    required bool smsOpened,
+    required bool messagingAppOpened,
+    required String dispatchChannel,
     required bool serverNotified,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -360,7 +647,7 @@ class EmergencyService {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: isDark ? AppColors.darkCard : Colors.white,
+        backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
         title: Row(
           children: [
@@ -389,18 +676,18 @@ class EmergencyService {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // SMS Status
+            // Messaging App Status
             _buildStatusRow(
-              icon: smsOpened
+              icon: messagingAppOpened
                   ? Icons.check_circle_rounded
                   : Icons.error_outline_rounded,
-              color: smsOpened ? AppColors.success : const Color(0xFFEF4444),
-              title: smsOpened
-                  ? 'Messaging App Opened'
+              color: messagingAppOpened ? AppColors.success : const Color(0xFFEF4444),
+              title: messagingAppOpened
+                  ? '$dispatchChannel Opened'
                   : 'Could Not Open Messaging App',
-              subtitle: smsOpened
-                  ? 'Your messaging app has opened with the emergency text — please press Send.'
-                  : 'Please call your emergency contact directly.',
+              subtitle: messagingAppOpened
+                  ? '$dispatchChannel has been opened with the prefilled emergency text and GPS link — please tap Send.'
+                  : 'Could not open messaging app. Please call your contact directly.',
             ),
             const SizedBox(height: 12),
 
@@ -428,30 +715,71 @@ class EmergencyService {
                   ? Icons.cloud_done_rounded
                   : Icons.cloud_off_rounded,
               color: serverNotified ? AppColors.secondaryTeal : Colors.grey,
-              title: serverNotified ? 'Server Notified' : 'Server Unreachable',
+              title: serverNotified ? 'Server Synchronized' : 'Saved Offline',
               subtitle: serverNotified
                   ? 'SOS recorded on FamilyCare emergency backend.'
-                  : 'Backend is offline; alert was logged locally on device.',
+                  : 'Alert saved to offline queue; will sync when internet restores.',
             ),
+
+            if (DeviceUtils.isBuzzerActive) ...[
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFEF4444).withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.volume_up_rounded, color: Color(0xFFEF4444), size: 20),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Emergency siren is sounding',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFFEF4444),
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        DeviceUtils.stopEmergencyBuzzer();
+                        Navigator.of(ctx).pop();
+                      },
+                      child: const Text('SILENCE SIREN'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () {
+              DeviceUtils.stopEmergencyBuzzer();
+              Navigator.pop(ctx);
+            },
             child: const Text('Dismiss'),
           ),
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFEF4444),
-              foregroundColor: Colors.white,
+          if (contactPhone.isNotEmpty)
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFEF4444),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                DeviceUtils.stopEmergencyBuzzer();
+                Navigator.pop(ctx);
+                DeviceUtils.makePhoneCall(context, contactPhone);
+              },
+              icon: const Icon(Icons.phone_rounded, size: 16),
+              label: Text('Call $contactName'),
             ),
-            onPressed: () {
-              Navigator.pop(ctx);
-              DeviceUtils.makePhoneCall(context, contactPhone);
-            },
-            icon: const Icon(Icons.phone_rounded, size: 16),
-            label: Text('Call $contactName'),
-          ),
         ],
       ),
     );

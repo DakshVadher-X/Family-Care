@@ -2,10 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>FamilyCare connects to your health band to read heart rate, oxygen and other vitals</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>FamilyCare connects to your health band to read heart rate, oxygen and other vitals</string>
 	<key>NSCameraUsageDescription</key>
-	<string>FamilyCare uses the camera to read medicine labels and scan prescriptions.</string>
+	<string>FamilyCare uses the camera to capture profile photos, read medicine labels, and scan prescriptions.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>FamilyCare accesses your photo library to select medicine and prescription images.</string>
+	<string>FamilyCare accesses your photo library to select profile photos, medicine labels, and prescription images.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>FamilyCare needs your location to send emergency GPS alerts when SOS is triggered.</string>
 	<key>NSFaceIDUsageDescription</key>

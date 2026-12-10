@@ -20,7 +20,9 @@ class SettingsService {
       final prefs = await SharedPreferences.getInstance();
       medicineAlarmsNotifier.value = prefs.getBool(_keyMedicineAlarms) ?? true;
       soundHapticsNotifier.value = prefs.getBool(_keySoundHaptics) ?? true;
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('SettingsService.init: $e');
+    }
   }
 
   static Future<void> setMedicineAlarms(bool enabled) async {
@@ -28,7 +30,9 @@ class SettingsService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_keyMedicineAlarms, enabled);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('SettingsService.setMedicineAlarms: $e');
+    }
   }
 
   static Future<void> setSoundHaptics(bool enabled) async {
@@ -36,6 +40,8 @@ class SettingsService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_keySoundHaptics, enabled);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('SettingsService.setSoundHaptics: $e');
+    }
   }
 }

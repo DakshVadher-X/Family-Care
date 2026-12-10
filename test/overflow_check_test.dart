@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:familycare/services/senior_mode_service.dart';
 import 'package:familycare/services/family_service.dart';
+import 'package:familycare/services/mock_data.dart';
 import 'package:familycare/widgets/qr_health_passport_modal.dart';
 import 'package:familycare/widgets/ai_prescription_scanner_modal.dart';
 
@@ -142,7 +143,9 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final member = FamilyService.currentMembers.first;
+        final member = FamilyService.currentMembers.isNotEmpty
+            ? FamilyService.currentMembers.first
+            : MockDataStore.getInitialFamilyMembers().first;
         await tester.pumpWidget(
           MaterialApp(
             home: Scaffold(body: QrHealthPassportModal(member: member)),
@@ -165,6 +168,27 @@ void main() {
           const MaterialApp(home: Scaffold(body: AiPrescriptionScannerModal())),
         );
         await tester.pumpAndSettle();
+      },
+    );
+
+    // Test Pair Tracker Band modal
+    testWidgets(
+      'Check overflow on Pair Tracker Band modal at ${size.width}x${size.height}',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
+        await tester.pumpAndSettle();
+
+        final pairBandBtn = find.text('Pair Band');
+        if (pairBandBtn.evaluate().isNotEmpty) {
+          await tester.tap(pairBandBtn.first);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+        }
       },
     );
   }

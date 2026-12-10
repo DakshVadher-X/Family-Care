@@ -11,6 +11,7 @@ class VitalsModel {
   final DateTime timestamp;
   final String status; // 'NORMAL', 'PRE_RISK', 'CRITICAL'
   final String notes;
+  final String source; // 'manual' or 'band'
 
   const VitalsModel({
     required this.id,
@@ -25,6 +26,7 @@ class VitalsModel {
     required this.timestamp,
     required this.status,
     this.notes = '',
+    this.source = 'manual',
   });
 
   String get bpString => '$bloodPressureSys/$bloodPressureDia mmHg';
@@ -36,7 +38,7 @@ class VitalsModel {
   factory VitalsModel.fromJson(Map<String, dynamic> json) {
     return VitalsModel(
       id: json['id']?.toString() ?? '',
-      memberName: json['memberName']?.toString() ?? 'Grandma Rose',
+      memberName: json['memberName']?.toString() ?? '',
       bloodPressureSys: (json['bloodPressureSys'] as num?)?.toInt() ?? 120,
       bloodPressureDia: (json['bloodPressureDia'] as num?)?.toInt() ?? 80,
       bloodGlucose: (json['bloodGlucose'] as num?)?.toInt() ?? 95,
@@ -49,6 +51,7 @@ class VitalsModel {
           : DateTime.now(),
       status: json['status']?.toString() ?? 'NORMAL',
       notes: json['notes']?.toString() ?? '',
+      source: json['source']?.toString() ?? 'manual',
     );
   }
 
@@ -66,6 +69,39 @@ class VitalsModel {
       'timestamp': timestamp.toIso8601String(),
       'status': status,
       'notes': notes,
+      'source': source,
     };
+  }
+
+  VitalsModel copyWith({
+    String? id,
+    String? memberName,
+    int? bloodPressureSys,
+    int? bloodPressureDia,
+    int? bloodGlucose,
+    String? glucoseContext,
+    int? heartRate,
+    int? spo2,
+    double? weight,
+    DateTime? timestamp,
+    String? status,
+    String? notes,
+    String? source,
+  }) {
+    return VitalsModel(
+      id: id ?? this.id,
+      memberName: memberName ?? this.memberName,
+      bloodPressureSys: bloodPressureSys ?? this.bloodPressureSys,
+      bloodPressureDia: bloodPressureDia ?? this.bloodPressureDia,
+      bloodGlucose: bloodGlucose ?? this.bloodGlucose,
+      glucoseContext: glucoseContext ?? this.glucoseContext,
+      heartRate: heartRate ?? this.heartRate,
+      spo2: spo2 ?? this.spo2,
+      weight: weight ?? this.weight,
+      timestamp: timestamp ?? this.timestamp,
+      status: status ?? this.status,
+      notes: notes ?? this.notes,
+      source: source ?? this.source,
+    );
   }
 }

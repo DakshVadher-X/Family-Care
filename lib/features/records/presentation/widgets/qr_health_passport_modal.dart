@@ -32,11 +32,11 @@ FAMILYCARE EMERGENCY HEALTH PASSPORT
 ======================================
 Patient: ${member.name}
 Relationship: ${member.relation} (Age ${member.age})
-Blood Type: ${member.bloodType}
+Blood Type: ${member.bloodType.isNotEmpty ? member.bloodType : 'Not set'}
 Critical Allergies: ${member.allergies.isEmpty ? 'None Reported' : member.allergies.join(', ')}
-Chronic Conditions: ${member.condition}
-Caregiver / Guardian: ${member.caregiver}
-Direct Emergency Contact: ${member.emergencyPhone}
+Chronic Conditions: ${member.condition.isNotEmpty ? member.condition : 'None documented'}
+Caregiver / Guardian: ${member.caregiver.isNotEmpty ? member.caregiver : 'Not set'}
+Direct Emergency Contact: ${member.emergencyPhone.isNotEmpty ? member.emergencyPhone : 'Not configured'}
 ======================================
 Emergency Telemetry Record
 ''';
@@ -242,7 +242,9 @@ Emergency Telemetry Record
                             ),
                           ),
                           child: Text(
-                            'BLOOD ${member.bloodType}',
+                            member.bloodType.isNotEmpty
+                                ? 'BLOOD ${member.bloodType}'
+                                : 'BLOOD Not set',
                             style: const TextStyle(
                               color: AppColors.danger,
                               fontWeight: FontWeight.bold,

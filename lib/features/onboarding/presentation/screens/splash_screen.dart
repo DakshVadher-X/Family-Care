@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:familycare/core/constants/app_colors.dart';
 import 'package:familycare/widgets/family_care_logo.dart';
 import 'package:familycare/screens/login_screen.dart';
 import 'package:familycare/screens/home_screen.dart';
@@ -59,19 +60,7 @@ class _SplashScreenState extends State<SplashScreen>
 
   Future<bool> _verifySession() async {
     try {
-      final token = await AuthService.getSessionToken();
-      if (token == null || token.isEmpty) return false;
-
-      // Require real, server-verified session validation
-      final isValid = await AuthService.validateSession();
-      if (!isValid) return false;
-
-      final user = await AuthService.getUserModel();
-      if (user.id.isEmpty) return false;
-
-      AuthService.currentUserNotifier.value = user;
-      await AuthService.initUserData();
-      return true;
+      return await AuthService.restoreSession();
     } catch (e) {
       debugPrint('SplashScreen: session verification error: $e');
       return false;
@@ -150,16 +139,20 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF070E1A),
+      backgroundColor: AppColors.darkBg,
       body: Container(
         width: double.infinity,
         height: double.infinity,
         decoration: const BoxDecoration(
           gradient: RadialGradient(
-            center: Alignment(0, -0.2),
-            radius: 1.2,
-            colors: [Color(0xFF0F223D), Color(0xFF091424), Color(0xFF070E1A)],
-            stops: [0.0, 0.55, 1.0],
+            center: Alignment(0, -0.25),
+            radius: 1.25,
+            colors: [
+              Color(0xFF0E2142),
+              Color(0xFF091326),
+              Color(0xFF050811),
+            ],
+            stops: [0.0, 0.52, 1.0],
           ),
         ),
         child: SafeArea(
@@ -175,34 +168,60 @@ class _SplashScreenState extends State<SplashScreen>
                     children: [
                       const Spacer(flex: 3),
 
-                      // Animated Pulsing Halo + Brand Hero Logo
+                      // Animated Pulsing Dual-Tone Halo + Brand Hero Logo
                       Transform.scale(
                         scale: _scaleAnimation.value,
                         child: Stack(
                           alignment: Alignment.center,
                           children: [
-                            // Soft ambient background aura
+                            // Outer subtle teal-sapphire ring
                             Container(
-                              width: 140,
-                              height: 140,
+                              width: 162,
+                              height: 162,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: const Color(
-                                  0xFF2563EB,
-                                ).withValues(alpha: 0.15),
+                                border: Border.all(
+                                  color: AppColors.secondaryTealDark
+                                      .withValues(alpha: 0.16),
+                                  width: 1.2,
+                                ),
+                                gradient: RadialGradient(
+                                  colors: [
+                                    AppColors.primaryBlue
+                                        .withValues(alpha: 0.18),
+                                    AppColors.secondaryTeal
+                                        .withValues(alpha: 0.06),
+                                    Colors.transparent,
+                                  ],
+                                ),
+                              ),
+                            ),
+                            // Inner luminous glow
+                            Container(
+                              width: 132,
+                              height: 132,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: AppColors.primaryBlue
+                                    .withValues(alpha: 0.16),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: const Color(
-                                      0xFF1D4ED8,
-                                    ).withValues(alpha: 0.25),
-                                    blurRadius: 50,
-                                    spreadRadius: 10,
+                                    color: AppColors.primaryBlue
+                                        .withValues(alpha: 0.28),
+                                    blurRadius: 48,
+                                    spreadRadius: 8,
+                                  ),
+                                  BoxShadow(
+                                    color: AppColors.secondaryTeal
+                                        .withValues(alpha: 0.18),
+                                    blurRadius: 36,
+                                    spreadRadius: 4,
                                   ),
                                 ],
                               ),
                             ),
                             // Brand Logo
-                            const FamilyCareLogo(size: 110),
+                            const FamilyCareLogo(size: 108),
                           ],
                         ),
                       ),
@@ -212,18 +231,20 @@ class _SplashScreenState extends State<SplashScreen>
                       // Platform Badge
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
+                          horizontal: 12,
+                          vertical: 5,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(
-                            0xFF2563EB,
-                          ).withValues(alpha: 0.16),
+                          gradient: LinearGradient(
+                            colors: [
+                              AppColors.primaryBlue.withValues(alpha: 0.22),
+                              AppColors.secondaryTeal.withValues(alpha: 0.18),
+                            ],
+                          ),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
-                            color: const Color(
-                              0xFF2563EB,
-                            ).withValues(alpha: 0.35),
+                            color: AppColors.primaryBlueDark
+                                .withValues(alpha: 0.35),
                             width: 1,
                           ),
                         ),
@@ -233,18 +254,18 @@ class _SplashScreenState extends State<SplashScreen>
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.shield_rounded,
-                                size: 12,
-                                color: Color(0xFF60A5FA),
+                                Icons.verified_user_rounded,
+                                size: 13,
+                                color: AppColors.secondaryTealDark,
                               ),
-                              SizedBox(width: 5),
+                              SizedBox(width: 6),
                               Text(
                                 'HEALTHSPHERE PLATFORM',
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 11.5,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF93C5FD),
-                                  letterSpacing: 0.8,
+                                  color: Color(0xFFBAE6FD),
+                                  letterSpacing: 1.0,
                                 ),
                               ),
                             ],
@@ -258,41 +279,50 @@ class _SplashScreenState extends State<SplashScreen>
                       const Text(
                         'FamilyCare',
                         style: TextStyle(
-                          fontSize: 34,
+                          fontSize: 36,
                           fontWeight: FontWeight.w900,
-                          color: Colors.white,
-                          letterSpacing: 1.1,
+                          color: AppColors.textLight,
+                          letterSpacing: 0.8,
+                          height: 1.1,
                         ),
                       ),
 
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
 
                       // Tagline
                       const Text(
                         'Smart Family Health Management — Everywhere You Need It',
                         style: TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF94A3B8),
+                          fontSize: 13.5,
+                          color: AppColors.textMutedDark,
                           fontWeight: FontWeight.w400,
                           letterSpacing: 0.2,
+                          height: 1.4,
                         ),
                         textAlign: TextAlign.center,
                       ),
 
                       const Spacer(flex: 2),
 
-                      // Sleek Loading Capsule
+                      // Sleek Glassmorphic Loading Capsule
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 10,
+                          horizontal: 18,
+                          vertical: 11,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.05),
+                          color: AppColors.darkCard.withValues(alpha: 0.78),
                           borderRadius: BorderRadius.circular(30),
                           border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.08),
+                            color: AppColors.darkBorder,
                           ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.25),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -303,7 +333,7 @@ class _SplashScreenState extends State<SplashScreen>
                               child: CircularProgressIndicator(
                                 strokeWidth: 2.4,
                                 valueColor: AlwaysStoppedAnimation<Color>(
-                                  Color(0xFF60A5FA),
+                                  AppColors.secondaryTealDark,
                                 ),
                                 backgroundColor: Colors.white12,
                               ),
@@ -313,8 +343,8 @@ class _SplashScreenState extends State<SplashScreen>
                               child: Text(
                                 _loadingStatus,
                                 style: const TextStyle(
-                                  color: Color(0xFFCBD5E1),
-                                  fontSize: 12,
+                                  color: Color(0xFFE2E8F0),
+                                  fontSize: 12.5,
                                   fontWeight: FontWeight.w500,
                                 ),
                                 overflow: TextOverflow.ellipsis,
@@ -331,12 +361,15 @@ class _SplashScreenState extends State<SplashScreen>
                         fit: BoxFit.scaleDown,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
+                            horizontal: 14,
+                            vertical: 7,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.2),
-                            borderRadius: BorderRadius.circular(16),
+                            color: Colors.white.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.06),
+                            ),
                           ),
                           child: const Row(
                             mainAxisSize: MainAxisSize.min,
@@ -344,15 +377,15 @@ class _SplashScreenState extends State<SplashScreen>
                               Icon(
                                 Icons.lock_outline_rounded,
                                 size: 12,
-                                color: Color(0xFF64748B),
+                                color: AppColors.textMutedDark,
                               ),
                               SizedBox(width: 6),
                               Text(
-                                'Family Health Platform  •  Secure Local Vault  •  v1.0.0',
+                                'Family Health Platform  •  Secure Health Vault  •  v1.0.0',
                                 style: TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xFF64748B),
-                                  letterSpacing: 0.4,
+                                  fontSize: 11.5,
+                                  color: AppColors.textMutedDark,
+                                  letterSpacing: 0.35,
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),

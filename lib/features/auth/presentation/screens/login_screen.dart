@@ -1,18 +1,23 @@
 import 'dart:async';
 import 'dart:io' show SocketException;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:local_auth/local_auth.dart';
 import 'package:familycare/core/constants/app_colors.dart';
 import 'package:familycare/core/utils/device_utils.dart';
 import 'package:familycare/screens/home_screen.dart';
 import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/widgets/family_care_logo.dart';
+import 'package:familycare/features/auth/presentation/screens/forgot_password_screen.dart';
+import 'package:familycare/features/auth/presentation/widgets/password_validator_helper.dart';
 
 class LoginScreen extends StatefulWidget {
   final bool initialIsSignUp;
+  final String? initialMessage;
 
-  const LoginScreen({super.key, this.initialIsSignUp = false});
+  const LoginScreen({
+    super.key,
+    this.initialIsSignUp = false,
+    this.initialMessage,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -45,6 +50,18 @@ class _LoginScreenState extends State<LoginScreen> {
     super.initState();
     _isSignUp = widget.initialIsSignUp;
     _initializeFormState();
+
+    if (widget.initialMessage != null && widget.initialMessage!.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(widget.initialMessage!),
+            backgroundColor: AppColors.warning,
+          ),
+        );
+      });
+    }
   }
 
   Future<void> _initializeFormState() async {
@@ -65,13 +82,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   double _calculatePasswordStrength(String pass) {
-    if (pass.isEmpty) return 0.0;
-    double score = 0.0;
-    if (pass.length >= 8) score += 0.35;
-    if (pass.contains(RegExp(r'[A-Z]'))) score += 0.25;
-    if (pass.contains(RegExp(r'[0-9]'))) score += 0.2;
-    if (pass.contains(RegExp(r'[^A-Za-z0-9]'))) score += 0.2;
-    return score.clamp(0.0, 1.0);
+    return PasswordValidatorHelper.calculateStrength(pass);
   }
 
   String _formatErrorMessage(Object error) {
@@ -204,141 +215,6 @@ class _LoginScreenState extends State<LoginScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(userMessage),
-            backgroundColor: AppColors.danger,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _handleBiometricLogin() async {
-    if (_isLoading) return;
-    DeviceUtils.hapticLight();
-
-    final isBioEnabled = await AuthService.isBiometricsEnabled();
-    if (!isBioEnabled) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Biometric unlock is disabled in Settings. Please log in with password.',
-            ),
-            backgroundColor: AppColors.warning,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-      return;
-    }
-
-    // Check saved session/token exists from earlier real login
-    final savedToken = await AuthService.getSessionToken();
-    if (savedToken == null || savedToken.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No previous login found. Please sign in with password first.',
-            ),
-            backgroundColor: AppColors.warning,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-      return;
-    }
-
-    final localAuth = LocalAuthentication();
-    bool canCheck = false;
-    bool isSupported = false;
-    try {
-      canCheck = await localAuth.canCheckBiometrics;
-      isSupported = await localAuth.isDeviceSupported();
-    } catch (_) {}
-
-    if (!canCheck && !isSupported) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Biometrics are not supported on this device. Please log in with password.',
-            ),
-            backgroundColor: AppColors.warning,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-      return;
-    }
-
-    setState(() => _isLoading = true);
-
-    try {
-      final didAuthenticate = await localAuth.authenticate(
-        localizedReason: 'Please authenticate to unlock your FamilyCare Vault',
-        options: const AuthenticationOptions(
-          stickyAuth: true,
-          biometricOnly: false,
-        ),
-      );
-
-      if (!didAuthenticate) {
-        if (mounted) setState(() => _isLoading = false);
-        return;
-      }
-
-      // Allowed ONLY if validateSession() succeeds after biometric success!
-      final isValidSession = await AuthService.validateSession();
-      if (!isValidSession) {
-        if (mounted) {
-          setState(() => _isLoading = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Session expired or server unreachable. Please log in with password.',
-              ),
-              backgroundColor: AppColors.warning,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
-        return;
-      }
-
-      await AuthService.initUserData();
-      final user = await AuthService.getUserModel();
-      if (mounted) {
-        setState(() => _isLoading = false);
-        await _performAnimatedTransition(
-          targetName: user.name.isNotEmpty ? user.name : 'Family Member',
-        );
-      }
-    } on PlatformException catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        String msg = 'Biometric authentication failed. Please use password.';
-        if (e.code == 'LockedOut' || e.code == 'PermanentlyLockedOut') {
-          msg = 'Too many attempts. Biometrics locked. Please use password.';
-        } else if (e.code == 'NotEnrolled') {
-          msg = 'No biometrics enrolled on this device. Please use password.';
-        } else if (e.code == 'PasscodeNotSet') {
-          msg = 'Device passcode not set. Please use password.';
-        }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(msg),
-            backgroundColor: AppColors.danger,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_formatErrorMessage(e)),
             backgroundColor: AppColors.danger,
             behavior: SnackBarBehavior.floating,
           ),
@@ -553,10 +429,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         Icons.person_outline_rounded,
                       ),
                       validator: (val) {
-                        if (val == null || val.trim().isEmpty)
+                        if (val == null || val.trim().isEmpty) {
                           return 'Full Name is required';
-                        if (val.trim().length < 2)
+                        }
+                        if (val.trim().length < 2) {
                           return 'Full Name must be at least 2 characters';
+                        }
                         return null;
                       },
                     ),
@@ -584,13 +462,15 @@ class _LoginScreenState extends State<LoginScreen> {
                       Icons.mail_outline_rounded,
                     ),
                     validator: (val) {
-                      if (val == null || val.trim().isEmpty)
+                      if (val == null || val.trim().isEmpty) {
                         return 'Email is required';
+                      }
                       final emailRegex = RegExp(
                         r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$',
                       );
-                      if (!emailRegex.hasMatch(val.trim()))
+                      if (!emailRegex.hasMatch(val.trim())) {
                         return 'Please enter a valid email address';
+                      }
                       return null;
                     },
                   ),
@@ -635,17 +515,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                     validator: (val) {
-                      if (val == null || val.isEmpty)
-                        return 'Password is required';
                       if (_isSignUp) {
-                        if (val.length < 8)
-                          return 'Password must be at least 8 characters';
-                        if (!val.contains(RegExp(r'[A-Z]'))) {
-                          return 'Password must contain at least one uppercase letter';
-                        }
-                        if (!val.contains(RegExp(r'[0-9]'))) {
-                          return 'Password must contain at least one number';
-                        }
+                        return PasswordValidatorHelper.validatePassword(val);
+                      }
+                      if (val == null || val.isEmpty) {
+                        return 'Password is required';
                       }
                       return null;
                     },
@@ -718,10 +592,12 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                       validator: (val) {
-                        if (val == null || val.isEmpty)
+                        if (val == null || val.isEmpty) {
                           return 'Please confirm your password';
-                        if (val != _passwordController.text)
+                        }
+                        if (val != _passwordController.text) {
                           return 'Passwords do not match';
+                        }
                         return null;
                       },
                     ),
@@ -779,15 +655,25 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           onPressed: _isLoading
                               ? null
-                              : () {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Password reset is not available yet. Contact your administrator.',
+                              : () async {
+                                  DeviceUtils.hapticLight();
+                                  final returnedEmail =
+                                      await Navigator.of(context).push<String>(
+                                    MaterialPageRoute(
+                                      builder: (_) => ForgotPasswordScreen(
+                                        initialEmail:
+                                            _emailController.text.trim(),
                                       ),
-                                      behavior: SnackBarBehavior.floating,
                                     ),
                                   );
+                                  if (returnedEmail != null &&
+                                      returnedEmail.isNotEmpty &&
+                                      mounted) {
+                                    setState(() {
+                                      _emailController.text = returnedEmail;
+                                      _isSignUp = false;
+                                    });
+                                  }
                                 },
                           child: const Text(
                             'Forgot?',
@@ -837,33 +723,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
 
-                  // Biometric Quick Unlock Button (Sign In only)
-                  if (!_isSignUp) ...[
-                    const SizedBox(height: 14),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: const BorderSide(color: Colors.white24),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      onPressed: _isLoading ? null : _handleBiometricLogin,
-                      icon: const Icon(
-                        Icons.fingerprint_rounded,
-                        color: AppColors.secondaryTeal,
-                        size: 22,
-                      ),
-                      label: const Text(
-                        'Biometric Quick Unlock (Fingerprint / Face ID)',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),

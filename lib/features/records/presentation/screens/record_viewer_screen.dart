@@ -431,7 +431,7 @@ class _RecordViewerScreenState extends State<RecordViewerScreen> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1E293B) : Colors.white,
+              color: isDark ? const Color(0xFF1E293B) : AppColors.lightCard,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
                 color: isDark ? Colors.white10 : AppColors.lightBorder,
@@ -538,7 +538,7 @@ class _RecordViewerScreenState extends State<RecordViewerScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                color: isDark ? const Color(0xFF1E293B) : AppColors.lightCard,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
                   color: isDark ? Colors.white10 : AppColors.lightBorder,

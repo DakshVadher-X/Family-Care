@@ -43,4 +43,24 @@ class ActivityLogModel {
       'timestamp': timestamp.toIso8601String(),
     };
   }
+
+  ActivityLogModel copyWith({
+    String? id,
+    String? title,
+    String? description,
+    String? actorName,
+    String? targetMember,
+    String? type,
+    DateTime? timestamp,
+  }) {
+    return ActivityLogModel(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      description: description ?? this.description,
+      actorName: actorName ?? this.actorName,
+      targetMember: targetMember ?? this.targetMember,
+      type: type ?? this.type,
+      timestamp: timestamp ?? this.timestamp,
+    );
+  }
 }

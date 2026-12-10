@@ -1,3 +1,5 @@
+import 'package:familycare/core/utils/id_utils.dart';
+
 class SupportTicketModel {
   final String id;
   final String userName;
@@ -23,9 +25,7 @@ class SupportTicketModel {
 
   factory SupportTicketModel.fromJson(Map<String, dynamic> json) {
     return SupportTicketModel(
-      id:
-          json['id']?.toString() ??
-          'ticket-${DateTime.now().millisecondsSinceEpoch}',
+      id: IdUtils.ensureId(json['id']?.toString()),
       userName: json['userName']?.toString() ?? 'Family User',
       userEmail: json['userEmail']?.toString() ?? '',
       category: json['category']?.toString() ?? 'General Help',
@@ -51,5 +51,29 @@ class SupportTicketModel {
       'status': status,
       'createdAt': createdAt.toIso8601String(),
     };
+  }
+
+  SupportTicketModel copyWith({
+    String? id,
+    String? userName,
+    String? userEmail,
+    String? category,
+    String? priority,
+    String? subject,
+    String? description,
+    String? status,
+    DateTime? createdAt,
+  }) {
+    return SupportTicketModel(
+      id: id ?? this.id,
+      userName: userName ?? this.userName,
+      userEmail: userEmail ?? this.userEmail,
+      category: category ?? this.category,
+      priority: priority ?? this.priority,
+      subject: subject ?? this.subject,
+      description: description ?? this.description,
+      status: status ?? this.status,
+      createdAt: createdAt ?? this.createdAt,
+    );
   }
 }

@@ -138,10 +138,12 @@ class LowStockRefillBanner extends StatelessWidget {
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  onPressed: () => DeviceUtils.makePhoneCall(
-                    context,
-                    medicine.pharmacyPhone,
-                  ),
+                  onPressed: medicine.pharmacyPhone.trim().isNotEmpty
+                      ? () => DeviceUtils.makePhoneCall(
+                          context,
+                          medicine.pharmacyPhone,
+                        )
+                      : null,
                   icon: const Icon(Icons.phone_rounded, size: 14),
                   label: const FittedBox(
                     fit: BoxFit.scaleDown,

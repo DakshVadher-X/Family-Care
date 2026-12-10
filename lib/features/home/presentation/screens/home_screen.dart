@@ -55,7 +55,107 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Future<void> _proceedSignOut(BuildContext context) async {
+    DeviceUtils.hapticHeavy();
+
+    // Smooth Locking Animation
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withValues(alpha: 0.8),
+      builder: (_) => Center(
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: AppColors.darkCard,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white12),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const FamilyCareLogo(size: 60),
+              const SizedBox(height: 16),
+              const Text(
+                'Locking Health Vault...',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Syncing queue and saving state',
+                style: TextStyle(
+                  color: Colors.grey.shade400,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await AuthService.signOut(keepLocalData: true);
+
+    if (context.mounted) {
+      Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+        PageRouteBuilder(
+          transitionDuration: const Duration(milliseconds: 500),
+          pageBuilder: (context, anim, secondaryAnimation) =>
+              const LoginScreen(),
+          transitionsBuilder:
+              (context, anim, secondaryAnimation, child) =>
+                  FadeTransition(opacity: anim, child: child),
+        ),
+        (route) => false,
+      );
+    }
+  }
+
   void _confirmSignOut(BuildContext context) {
+    final pendingTotal =
+        SyncQueueService.pendingCount + SyncQueueService.failedCount;
+
+    if (pendingTotal > 0) {
+      showDialog(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Row(
+            children: [
+              Icon(Icons.cloud_upload_rounded, color: AppColors.warning),
+              SizedBox(width: 8),
+              Expanded(child: Text('Unsynced Changes')),
+            ],
+          ),
+          content: Text(
+            '$pendingTotal changes haven\'t been uploaded yet. They stay on this device and upload automatically next time you sign in.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: Text('cancel'.tr),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.warning,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                Navigator.pop(dialogCtx);
+                _proceedSignOut(context);
+              },
+              child: const Text('Sign out anyway'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     showDialog(
       context: context,
       builder: (dialogCtx) => AlertDialog(
@@ -64,7 +164,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           children: [
             const Icon(Icons.logout_rounded, color: AppColors.danger),
             const SizedBox(width: 8),
-            Text('lock_sign_out'.tr),
+            Expanded(child: Text('lock_sign_out'.tr)),
           ],
         ),
         content: const Text(
@@ -80,66 +180,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               backgroundColor: AppColors.danger,
               foregroundColor: Colors.white,
             ),
-            onPressed: () async {
+            onPressed: () {
               Navigator.pop(dialogCtx);
-              DeviceUtils.hapticHeavy();
-
-              // Smooth Locking Animation
-              showDialog(
-                context: context,
-                barrierDismissible: false,
-                barrierColor: Colors.black.withValues(alpha: 0.8),
-                builder: (_) => Center(
-                  child: Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: AppColors.darkCard,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.white12),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const FamilyCareLogo(size: 60),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'Locking Health Vault...',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Clearing active session keys',
-                          style: TextStyle(
-                            color: Colors.grey.shade400,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-
-              await Future.delayed(const Duration(milliseconds: 900));
-              await AuthService.clearSession();
-
-              if (context.mounted) {
-                Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                  PageRouteBuilder(
-                    transitionDuration: const Duration(milliseconds: 500),
-                    pageBuilder: (context, anim, secondaryAnimation) =>
-                        const LoginScreen(),
-                    transitionsBuilder:
-                        (context, anim, secondaryAnimation, child) =>
-                            FadeTransition(opacity: anim, child: child),
-                  ),
-                  (route) => false,
-                );
-              }
+              _proceedSignOut(context);
             },
             child: const Text('Sign Out'),
           ),
@@ -193,7 +236,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   border: Border(
                     bottom: BorderSide(
                       color: isDark
-                          ? const Color(0xFF1E293B)
+                          ? AppColors.darkBorder
                           : AppColors.lightBorder,
                       width: 1.0,
                     ),
@@ -205,11 +248,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     Container(
                       padding: const EdgeInsets.all(5),
                       decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkCard : Colors.white,
+                        color: isDark ? AppColors.darkCard : AppColors.lightCard,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: isDark
-                              ? const Color(0xFF1E293B)
+                              ? AppColors.darkBorder
                               : AppColors.lightBorder,
                           width: 1.0,
                         ),
@@ -298,8 +341,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                         valueListenable: SyncQueueService
                                             .pendingCountNotifier,
                                         builder: (context, pending, _) {
-                                          if (pending == 0)
+                                          if (pending == 0) {
                                             return const SizedBox.shrink();
+                                          }
                                           return Flexible(
                                             child: Container(
                                               margin: const EdgeInsets.only(
@@ -394,11 +438,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkCard : Colors.white,
+                        color: isDark ? AppColors.darkCard : AppColors.lightCard,
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
                           color: isDark
-                              ? const Color(0xFF1E293B)
+                              ? AppColors.darkBorder
                               : const Color(0xFFE2E8F0),
                           width: 1.0,
                         ),
@@ -444,11 +488,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkCard : Colors.white,
+                        color: isDark ? AppColors.darkCard : AppColors.lightCard,
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
                           color: isDark
-                              ? const Color(0xFF1E293B)
+                              ? AppColors.darkBorder
                               : const Color(0xFFE2E8F0),
                           width: 1.0,
                         ),
@@ -464,7 +508,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(16),
                         ),
-                        color: isDark ? AppColors.darkCard : Colors.white,
+                        color: isDark ? AppColors.darkCard : AppColors.lightCard,
                         onSelected: (val) {
                           DeviceUtils.hapticLight();
                           if (val == 'settings') {
@@ -675,7 +719,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     border: Border(
                       top: BorderSide(
                         color: isDark
-                            ? const Color(0xFF1E293B)
+                            ? AppColors.darkBorder
                             : AppColors.lightBorder,
                         width: 1.0,
                       ),
@@ -702,7 +746,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 backgroundColor: _currentIndex == 0
                                     ? AppColors.primaryBlue
                                     : (isDark
-                                          ? const Color(0xFF1E293B)
+                                          ? AppColors.darkBorder
                                           : const Color(0xFFE2E8F0)),
                                 foregroundColor: _currentIndex == 0
                                     ? Colors.white
@@ -784,7 +828,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     border: Border(
                       top: BorderSide(
                         color: isDark
-                            ? const Color(0xFF1E293B)
+                            ? AppColors.darkBorder
                             : AppColors.lightBorder,
                         width: 1.0,
                       ),

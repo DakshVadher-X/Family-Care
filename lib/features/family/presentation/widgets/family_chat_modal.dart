@@ -9,7 +9,7 @@ class FamilyChatModal {
   static void show(BuildContext context, {String? targetMember}) {
     DeviceUtils.hapticLight();
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? AppColors.darkCard : Colors.white;
+    final cardColor = isDark ? AppColors.darkCard : AppColors.lightCard;
     final textColor = isDark ? AppColors.textLight : AppColors.textDark;
     final subtextColor = isDark
         ? AppColors.textMutedDark
@@ -104,13 +104,11 @@ class _FamilyChatViewState extends State<_FamilyChatView> {
     return Container(
       height: height,
       decoration: BoxDecoration(
-        color: widget.isDark ? AppColors.darkBg : AppColors.lightBg,
+        color: widget.isDark ? AppColors.chatBgDark : AppColors.chatBgLight,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         border: Border(
           top: BorderSide(
-            color: widget.isDark
-                ? const Color(0xFF1E293B)
-                : AppColors.lightBorder,
+            color: widget.isDark ? AppColors.darkBorder : AppColors.lightBorder,
             width: 1.0,
           ),
         ),
@@ -120,10 +118,11 @@ class _FamilyChatViewState extends State<_FamilyChatView> {
           // Drag Handle
           const SizedBox(height: 10),
           Container(
-            width: 40,
+            width: 42,
             height: 4,
             decoration: BoxDecoration(
-              color: Colors.grey.withValues(alpha: 0.3),
+              color: (widget.isDark ? Colors.white : Colors.black)
+                  .withValues(alpha: 0.18),
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -131,13 +130,13 @@ class _FamilyChatViewState extends State<_FamilyChatView> {
 
           // Header
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
               color: widget.cardColor,
               border: Border(
                 bottom: BorderSide(
                   color: widget.isDark
-                      ? const Color(0xFF1E293B)
+                      ? AppColors.darkBorder
                       : AppColors.lightBorder,
                   width: 1.0,
                 ),
@@ -145,14 +144,16 @@ class _FamilyChatViewState extends State<_FamilyChatView> {
             ),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: AppColors.primaryBlue.withValues(
-                    alpha: 0.15,
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: AppColors.chatBubbleMeGradient,
                   ),
                   child: const Icon(
                     Icons.forum_rounded,
-                    color: AppColors.primaryBlue,
+                    color: Colors.white,
                     size: 20,
                   ),
                 ),
@@ -197,25 +198,37 @@ class _FamilyChatViewState extends State<_FamilyChatView> {
           // Quick Preset Action Chips Bar
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            color: widget.isDark ? AppColors.darkCard : Colors.white,
+            decoration: BoxDecoration(
+              color: widget.cardColor,
+              border: Border(
+                bottom: BorderSide(
+                  color: widget.isDark
+                      ? AppColors.darkBorder.withValues(alpha: 0.7)
+                      : AppColors.lightBorder.withValues(alpha: 0.7),
+                ),
+              ),
+            ),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: _quickPresets.map((preset) {
                   return Padding(
-                    padding: const EdgeInsets.only(right: 6),
+                    padding: const EdgeInsets.only(right: 8),
                     child: ActionChip(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
+                        horizontal: 6,
                         vertical: 2,
                       ),
                       backgroundColor: widget.isDark
-                          ? const Color(0xFF1E293B)
+                          ? AppColors.darkCardSubtle
                           : const Color(0xFFF1F5F9),
                       side: BorderSide(
                         color: widget.isDark
-                            ? Colors.white10
+                            ? AppColors.darkBorder
                             : AppColors.lightBorder,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
                       ),
                       label: Text(
                         preset,
@@ -272,33 +285,40 @@ class _FamilyChatViewState extends State<_FamilyChatView> {
                         constraints: BoxConstraints(
                           maxWidth: MediaQuery.of(context).size.width * 0.78,
                         ),
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
                         decoration: BoxDecoration(
+                          gradient: isMe ? AppColors.chatBubbleMeGradient : null,
                           color: isMe
-                              ? AppColors.primaryBlue
+                              ? null
                               : (widget.isDark
-                                    ? AppColors.darkCard
-                                    : Colors.white),
+                                    ? AppColors.chatIncomingDark
+                                    : AppColors.chatIncomingLight),
                           borderRadius: BorderRadius.only(
-                            topLeft: const Radius.circular(16),
-                            topRight: const Radius.circular(16),
-                            bottomLeft: Radius.circular(isMe ? 16 : 4),
-                            bottomRight: Radius.circular(isMe ? 4 : 16),
+                            topLeft: const Radius.circular(18),
+                            topRight: const Radius.circular(18),
+                            bottomLeft: Radius.circular(isMe ? 18 : 4),
+                            bottomRight: Radius.circular(isMe ? 4 : 18),
                           ),
                           border: isMe
                               ? null
                               : Border.all(
                                   color: widget.isDark
-                                      ? const Color(0xFF1E293B)
+                                      ? AppColors.chatIncomingBorderDark
                                       : AppColors.lightBorder,
                                 ),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: widget.isDark ? 0.2 : 0.04,
-                              ),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
+                              color: (isMe ? AppColors.primaryBlue : Colors.black)
+                                  .withValues(
+                                    alpha: isMe
+                                        ? (widget.isDark ? 0.25 : 0.18)
+                                        : (widget.isDark ? 0.22 : 0.04),
+                                  ),
+                              blurRadius: isMe ? 10 : 6,
+                              offset: const Offset(0, 3),
                             ),
                           ],
                         ),
@@ -401,13 +421,15 @@ class _FamilyChatViewState extends State<_FamilyChatView> {
           SafeArea(
             top: false,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: widget.cardColor,
+                color: widget.isDark
+                    ? AppColors.chatComposerDark
+                    : AppColors.chatComposerLight,
                 border: Border(
                   top: BorderSide(
                     color: widget.isDark
-                        ? const Color(0xFF1E293B)
+                        ? AppColors.darkBorder
                         : AppColors.lightBorder,
                     width: 1.0,
                   ),
@@ -427,28 +449,40 @@ class _FamilyChatViewState extends State<_FamilyChatView> {
                         ),
                         filled: true,
                         fillColor: widget.isDark
-                            ? const Color(0xFF0F172A)
-                            : const Color(0xFFF1F5F9),
+                            ? AppColors.darkCardSubtle
+                            : Colors.white,
                         contentPadding: const EdgeInsets.symmetric(
                           horizontal: 16,
-                          vertical: 10,
+                          vertical: 11,
                         ),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
+                          borderSide: BorderSide(
+                            color: widget.isDark
+                                ? AppColors.darkBorder
+                                : AppColors.lightBorder,
+                          ),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
+                          borderSide: BorderSide(
+                            color: widget.isDark
+                                ? AppColors.darkBorder
+                                : AppColors.lightBorder,
+                          ),
                         ),
                       ),
                       onSubmitted: (_) => _sendMessage(),
                     ),
                   ),
                   const SizedBox(width: 8),
-                  CircleAvatar(
-                    radius: 22,
-                    backgroundColor: AppColors.primaryBlue,
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: AppColors.chatBubbleMeGradient,
+                    ),
                     child: IconButton(
                       icon: const Icon(
                         Icons.send_rounded,

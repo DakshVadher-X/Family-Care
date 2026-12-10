@@ -1,15 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show SocketException;
-import 'package:flutter/material.dart';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:familycare/core/config/supabase_config.dart';
-import 'package:familycare/main.dart';
-import 'package:familycare/screens/login_screen.dart';
-import 'package:familycare/services/auth_service.dart';
-import 'package:familycare/services/sync_queue_service.dart';
+
+import 'package:familycare/core/constants/app_config.dart';
 import 'package:familycare/core/network/api_endpoints.dart';
+import 'package:familycare/features/auth/data/services/auth_service.dart';
 
 class ApiResponse {
   final int statusCode;
@@ -25,89 +24,127 @@ class ApiResponse {
   });
 
   bool get isSuccess => statusCode >= 200 && statusCode < 300;
+
+  Map<String, String> get fieldErrors {
+    if (data is Map && data['fieldErrors'] is Map) {
+      final raw = data['fieldErrors'] as Map;
+      return raw.map((k, v) => MapEntry(k.toString(), v.toString()));
+    }
+    return const {};
+  }
 }
 
 class ApiClient {
   static const String _keyBaseUrl = 'fc_api_base_url';
-  static const String _envBaseUrl = String.fromEnvironment('API_BASE_URL');
+  static const String _envBaseUrl = AppConfig.envApiBaseUrl;
 
   static http.Client? testClient;
+  static bool allowNetworkInTests = false;
 
-  static String baseUrl = _envBaseUrl;
+  static bool get _shouldShortCircuitTestHttp =>
+      !kIsWeb &&
+      Platform.environment.containsKey('FLUTTER_TEST') &&
+      testClient == null &&
+      !allowNetworkInTests;
+
+  static bool get hasActiveEndpoint =>
+      baseUrl.isNotEmpty && !_shouldShortCircuitTestHttp;
+
+  static String get defaultBaseUrl {
+    if (_envBaseUrl.trim().isNotEmpty) {
+      return _normalizeUrl(_envBaseUrl);
+    }
+    return AppConfig.neonFunctionApiUrl;
+  }
+
+  static String baseUrl = defaultBaseUrl;
   static final ValueNotifier<bool> isLiveNotifier = ValueNotifier<bool>(false);
+  static final ValueNotifier<String?> lastErrorNotifier = ValueNotifier<String?>(null);
+
   static bool get isLive => isLiveNotifier.value;
 
-  static String get defaultBaseUrl => _envBaseUrl;
+  static String _normalizeUrl(String raw) {
+    var trimmed = raw.trim();
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    return trimmed;
+  }
 
   static Future<void> init() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      baseUrl = prefs.getString(_keyBaseUrl) ?? _envBaseUrl;
+      final saved = prefs.getString(_keyBaseUrl);
+      if (saved != null && saved.trim().isNotEmpty) {
+        final normalizedSaved = _normalizeUrl(saved);
+        final isLocalhost = normalizedSaved.contains('localhost') ||
+            normalizedSaved.contains('127.0.0.1') ||
+            normalizedSaved.contains('10.0.2.2') ||
+            normalizedSaved.contains('192.168.');
+        baseUrl = normalizedSaved;
+        final healthy = isLocalhost ? false : await checkHealth();
+        if (!healthy && baseUrl != AppConfig.neonFunctionApiUrl) {
+          baseUrl = AppConfig.neonFunctionApiUrl;
+          await prefs.remove(_keyBaseUrl);
+          await checkHealth();
+        }
+      } else {
+        baseUrl = defaultBaseUrl;
+        await checkHealth();
+      }
     } catch (e) {
-      debugPrint('ApiClient: init SharedPreferences read failed: $e');
-      baseUrl = _envBaseUrl;
-    }
-
-    if (SupabaseConfig.isConfigured) {
-      SupabaseConfig.isConnectedNotifier.addListener(() {
-        isLiveNotifier.value = SupabaseConfig.isConnected;
-      });
-      await SupabaseConfig.ping();
-      isLiveNotifier.value = SupabaseConfig.isConnected;
-    } else if (baseUrl.isNotEmpty) {
-      checkHealth();
-    } else {
-      isLiveNotifier.value = false;
+      debugPrint('ApiClient init error: $e');
     }
   }
 
   static Future<void> setBaseUrl(String newUrl) async {
-    baseUrl = newUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_keyBaseUrl, baseUrl);
-    } catch (e) {
-      debugPrint('ApiClient: setBaseUrl failed to persist: $e');
+    final normalized = _normalizeUrl(newUrl);
+    baseUrl = normalized;
+    final prefs = await SharedPreferences.getInstance();
+    if (normalized.isEmpty) {
+      await prefs.remove(_keyBaseUrl);
+    } else {
+      await prefs.setString(_keyBaseUrl, normalized);
     }
     await checkHealth();
   }
 
   static Future<bool> checkHealth() async {
-    if (SupabaseConfig.isConfigured) {
-      final live = await SupabaseConfig.ping();
-      isLiveNotifier.value = live;
-      if (live) {
-        SyncQueueService.processQueue();
-      }
-      return live;
+    if (baseUrl.isEmpty || _shouldShortCircuitTestHttp) {
+      isLiveNotifier.value = false;
+      lastErrorNotifier.value = baseUrl.isEmpty
+          ? 'Server address is not configured.'
+          : 'Offline in widget test environment.';
+      return false;
     }
 
-    if (baseUrl.isEmpty) {
-      isLiveNotifier.value = false;
-      return false;
-    }
+    final client = testClient ?? http.Client();
+    final shouldClose = testClient == null;
     try {
-      final client = testClient ?? http.Client();
-      final uri = Uri.parse('$baseUrl/api/health');
-      final res = await client
-          .get(uri)
-          .timeout(const Duration(milliseconds: 1500));
-      final live = res.statusCode == 200;
-      isLiveNotifier.value = live;
-      if (live) {
-        SyncQueueService.processQueue();
+      final uri = Uri.parse('$baseUrl${ApiEndpoints.health}');
+      final res = await client.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        final ok = decoded is Map && decoded['status']?.toString().toUpperCase() == 'UP';
+        isLiveNotifier.value = ok;
+        lastErrorNotifier.value = ok ? null : 'Backend reported unhealthy status.';
+        return ok;
       }
-      return live;
-    } catch (e) {
-      debugPrint('ApiClient: health check failed: $e');
       isLiveNotifier.value = false;
+      lastErrorNotifier.value = 'Health check failed (${res.statusCode}).';
       return false;
+    } catch (e) {
+      debugPrint('ApiClient checkHealth error: $e');
+      isLiveNotifier.value = false;
+      lastErrorNotifier.value = e.toString();
+      return false;
+    } finally {
+      if (shouldClose) client.close();
     }
   }
 
   static Future<bool> ping() => checkHealth();
 
-  /// Legacy request method kept for backward compatibility.
   static Future<dynamic> request(
     String endpoint, {
     String method = 'GET',
@@ -120,23 +157,43 @@ class ApiClient {
       body: body,
       token: token,
     );
-    if (detail.isSuccess) {
-      return detail.data;
-    }
-    return null;
+    return detail.data;
   }
 
-  /// Detailed request method returning status code, parsed body, error message, and network error state.
-  /// Automatically attaches Authorization header from secure store when no explicit token is passed,
-  /// EXCEPT for login and register endpoints.
-  /// Handles 401 Unauthorized for authenticated endpoints by clearing session and redirecting to LoginScreen.
-  /// Does NOT touch session or navigator on 401 for login or register endpoints.
+  static Map<String, String> _defaultHeaders(String? authToken, {Map<String, String>? extra}) {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'X-Client-Platform': _clientPlatformHeader(),
+      if (authToken != null && authToken.isNotEmpty) 'Authorization': 'Bearer $authToken',
+    };
+    if (extra != null) {
+      headers.addAll(extra);
+    }
+    return headers;
+  }
+
+  static String _clientPlatformHeader() {
+    if (kIsWeb) return 'WEB';
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.iOS:
+        return 'IOS';
+      case TargetPlatform.android:
+        return 'ANDROID';
+      default:
+        return 'MOBILE';
+    }
+  }
+
+  /// Structured HTTP request helper with JWT header attachment and transparent refresh on 401.
   static Future<ApiResponse> requestDetailed(
     String endpoint, {
     String method = 'GET',
     Map<String, dynamic>? body,
     String? token,
     Duration? timeout,
+    Map<String, String>? extraHeaders,
+    bool allowTokenRefresh = true,
   }) async {
     if (baseUrl.isEmpty) {
       return const ApiResponse(
@@ -146,85 +203,92 @@ class ApiClient {
             'Server is not configured. Set the server address in Settings.',
       );
     }
+    if (_shouldShortCircuitTestHttp) {
+      return const ApiResponse(
+        statusCode: 0,
+        isNetworkError: true,
+        errorMessage: 'Cannot reach server in offline test mode.',
+      );
+    }
 
-    final uri = Uri.parse('$baseUrl$endpoint');
-    final isAuthEndpoint =
-        endpoint == ApiEndpoints.login || endpoint == ApiEndpoints.register;
-    final authToken = token ?? await AuthService.getSessionToken();
-    final headers = <String, String>{
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-      if (!isAuthEndpoint && authToken != null && authToken.isNotEmpty)
-        'Authorization': 'Bearer $authToken',
-    };
-
+    final client = testClient ?? http.Client();
+    final shouldClose = testClient == null;
     try {
-      final client = testClient ?? http.Client();
-      http.Response response;
-      final effectiveTimeout =
-          timeout ??
-          (isAuthEndpoint
-              ? const Duration(seconds: 15)
-              : const Duration(seconds: 10));
+      String? authToken = token;
+      if (authToken == null && !endpoint.startsWith('/api/auth/')) {
+        authToken = await AuthService.getSessionToken();
+      }
 
-      switch (method.toUpperCase()) {
+      final uri = Uri.parse('$baseUrl$endpoint');
+      final headers = _defaultHeaders(authToken, extra: extraHeaders);
+
+      final upperMethod = method.toUpperCase();
+      final effTimeout = timeout ?? const Duration(seconds: 25);
+      late http.Response response;
+      switch (upperMethod) {
         case 'POST':
           response = await client
-              .post(
-                uri,
-                headers: headers,
-                body: body != null ? jsonEncode(body) : null,
-              )
-              .timeout(effectiveTimeout);
+              .post(uri, headers: headers, body: body != null ? jsonEncode(body) : null)
+              .timeout(effTimeout);
           break;
         case 'PUT':
           response = await client
-              .put(
-                uri,
-                headers: headers,
-                body: body != null ? jsonEncode(body) : null,
-              )
-              .timeout(effectiveTimeout);
+              .put(uri, headers: headers, body: body != null ? jsonEncode(body) : null)
+              .timeout(effTimeout);
+          break;
+        case 'PATCH':
+          response = await client
+              .patch(uri, headers: headers, body: body != null ? jsonEncode(body) : null)
+              .timeout(effTimeout);
           break;
         case 'DELETE':
           response = await client
-              .delete(uri, headers: headers)
-              .timeout(effectiveTimeout);
+              .delete(uri, headers: headers, body: body != null ? jsonEncode(body) : null)
+              .timeout(effTimeout);
           break;
-        case 'GET':
         default:
-          response = await client
-              .get(uri, headers: headers)
-              .timeout(effectiveTimeout);
-          break;
+          response = await client.get(uri, headers: headers).timeout(effTimeout);
       }
 
-      // Handle 401: Unauthorized -> Clear session and navigate to LoginScreen
-      // ONLY for authenticated endpoints! For login/register, return normal response.
+      final isAuthEndpoint = endpoint.startsWith('/api/auth/');
       if (response.statusCode == 401 && !isAuthEndpoint) {
-        await AuthService.clearSession();
-        FamilyCareApp.navigatorKey.currentState?.pushAndRemoveUntil(
-          MaterialPageRoute(builder: (context) => const LoginScreen()),
-          (route) => false,
+        if (allowTokenRefresh) {
+          final refreshed = await AuthService.tryRefreshAccessToken();
+          if (refreshed) {
+            return await requestDetailed(
+              endpoint,
+              method: method,
+              body: body,
+              timeout: timeout,
+              extraHeaders: extraHeaders,
+              allowTokenRefresh: false,
+            );
+          }
+        }
+        await AuthService.signOut(
+          keepLocalData: true,
+          reasonMessage: 'Session expired. Please sign in again.',
         );
         return const ApiResponse(
           statusCode: 401,
           isNetworkError: false,
-          errorMessage: 'Session expired. Please log in again.',
+          errorMessage: 'Session expired. Please sign in again.',
         );
       }
 
       dynamic parsedData;
-      if (response.body.isNotEmpty) {
+      if (response.bodyBytes.isNotEmpty) {
+        final rawText = utf8.decode(response.bodyBytes, allowMalformed: true);
         try {
-          parsedData = jsonDecode(response.body);
+          parsedData = jsonDecode(rawText);
         } catch (_) {
-          parsedData = response.body;
+          parsedData = rawText;
         }
       }
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         isLiveNotifier.value = true;
+        lastErrorNotifier.value = null;
         return ApiResponse(
           statusCode: response.statusCode,
           data: parsedData ?? {'success': true},
@@ -232,10 +296,16 @@ class ApiClient {
       }
 
       String? err;
-      if (parsedData is Map && parsedData['message'] != null) {
-        err = parsedData['message'].toString();
-      } else if (parsedData is Map && parsedData['error'] != null) {
-        err = parsedData['error'].toString();
+      if (parsedData is Map) {
+        if (parsedData['fieldErrors'] is Map && (parsedData['fieldErrors'] as Map).isNotEmpty) {
+          final firstEntry = (parsedData['fieldErrors'] as Map).entries.first;
+          err = firstEntry.value?.toString();
+        }
+        err ??= parsedData['message']?.toString() ??
+            parsedData['detail']?.toString() ??
+            parsedData['error']?.toString();
+      } else if (parsedData is String && parsedData.isNotEmpty) {
+        err = parsedData;
       }
 
       return ApiResponse(
@@ -245,38 +315,177 @@ class ApiClient {
             err ?? 'Request failed with status ${response.statusCode}',
       );
     } on TimeoutException catch (e) {
-      debugPrint('ApiClient: request to $endpoint timed out: $e');
+      debugPrint('ApiClient requestDetailed timeout ($endpoint): $e');
       isLiveNotifier.value = false;
+      lastErrorNotifier.value = 'Connection timed out';
       return const ApiResponse(
         statusCode: 0,
         isNetworkError: true,
         errorMessage: 'Connection timed out, please try again',
       );
     } on SocketException catch (e) {
-      debugPrint('ApiClient: request to $endpoint socket error: $e');
+      debugPrint('ApiClient requestDetailed socket error ($endpoint): $e');
       isLiveNotifier.value = false;
+      lastErrorNotifier.value = e.message;
       return const ApiResponse(
         statusCode: 0,
         isNetworkError: true,
         errorMessage: 'Cannot reach server, check your connection',
       );
     } catch (e) {
-      debugPrint('ApiClient: request to $endpoint unexpected error: $e');
-      isLiveNotifier.value = false;
+      debugPrint('ApiClient requestDetailed error ($endpoint): $e');
+      lastErrorNotifier.value = e.toString();
       final msg = e.toString().toLowerCase();
-      final userMsg =
-          msg.contains('socket') ||
-              msg.contains('failed host lookup') ||
-              msg.contains('connection refused')
-          ? 'Cannot reach server, check your connection'
-          : (msg.contains('timed out')
-                ? 'Connection timed out, please try again'
-                : e.toString());
+      final isNet = msg.contains('socket') ||
+          msg.contains('connection') ||
+          msg.contains('timeout') ||
+          msg.contains('clientexception');
       return ApiResponse(
         statusCode: 0,
-        isNetworkError: true,
-        errorMessage: userMsg,
+        isNetworkError: isNet,
+        errorMessage: isNet
+            ? 'Cannot reach server, check your connection'
+            : e.toString(),
       );
+    } finally {
+      if (shouldClose) client.close();
+    }
+  }
+
+  /// Sends a multipart/form-data request (used for health record file uploads).
+  static Future<ApiResponse> uploadMultipart(
+    String endpoint, {
+    String method = 'POST',
+    Map<String, String>? fields,
+    String fileField = 'file',
+    String? filePath,
+    Uint8List? fileBytes,
+    String? fileName,
+    String? contentType,
+    String? token,
+    bool allowTokenRefresh = true,
+  }) async {
+    if (baseUrl.isEmpty || _shouldShortCircuitTestHttp) {
+      return const ApiResponse(
+        statusCode: 0,
+        isNetworkError: true,
+        errorMessage: 'Server is not configured.',
+      );
+    }
+    final client = testClient ?? http.Client();
+    final shouldClose = testClient == null;
+    try {
+      final authToken = token ?? await AuthService.getSessionToken();
+      final uri = Uri.parse('$baseUrl$endpoint');
+      final req = http.MultipartRequest(method.toUpperCase(), uri);
+      req.headers['X-Client-Platform'] = _clientPlatformHeader();
+      if (authToken != null && authToken.isNotEmpty) {
+        req.headers['Authorization'] = 'Bearer $authToken';
+      }
+      if (fields != null) {
+        fields.forEach((k, v) {
+          if (v.isNotEmpty) req.fields[k] = v;
+        });
+      }
+      if (filePath != null && filePath.isNotEmpty) {
+        final file = File(filePath);
+        if (await file.exists()) {
+          req.files.add(await http.MultipartFile.fromPath(
+            fileField,
+            filePath,
+            filename: fileName,
+          ));
+        }
+      } else if (fileBytes != null) {
+        req.files.add(http.MultipartFile.fromBytes(
+          fileField,
+          fileBytes,
+          filename: fileName ?? 'upload.bin',
+        ));
+      }
+
+      final streamed = await client.send(req).timeout(const Duration(seconds: 30));
+      final response = await http.Response.fromStream(streamed);
+
+      if (response.statusCode == 401 && allowTokenRefresh) {
+        final refreshed = await AuthService.tryRefreshAccessToken();
+        if (refreshed) {
+          return await uploadMultipart(
+            endpoint,
+            method: method,
+            fields: fields,
+            fileField: fileField,
+            filePath: filePath,
+            fileBytes: fileBytes,
+            fileName: fileName,
+            contentType: contentType,
+            allowTokenRefresh: false,
+          );
+        }
+      }
+
+      dynamic parsedData;
+      if (response.bodyBytes.isNotEmpty) {
+        final rawText = utf8.decode(response.bodyBytes, allowMalformed: true);
+        try {
+          parsedData = jsonDecode(rawText);
+        } catch (_) {
+          parsedData = rawText;
+        }
+      }
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        isLiveNotifier.value = true;
+        return ApiResponse(statusCode: response.statusCode, data: parsedData);
+      }
+      String? err;
+      if (parsedData is Map) {
+        err = parsedData['message']?.toString() ?? parsedData['error']?.toString();
+      }
+      return ApiResponse(
+        statusCode: response.statusCode,
+        data: parsedData,
+        errorMessage: err ?? 'Upload failed (${response.statusCode})',
+      );
+    } catch (e) {
+      debugPrint('ApiClient uploadMultipart error: $e');
+      return ApiResponse(statusCode: 0, isNetworkError: true, errorMessage: e.toString());
+    } finally {
+      if (shouldClose) client.close();
+    }
+  }
+
+  /// Downloads binary bytes from a protected backend endpoint.
+  static Future<Uint8List?> downloadBytes(
+    String endpoint, {
+    String? token,
+    bool allowTokenRefresh = true,
+  }) async {
+    if (baseUrl.isEmpty || _shouldShortCircuitTestHttp) return null;
+    final client = testClient ?? http.Client();
+    final shouldClose = testClient == null;
+    try {
+      final authToken = token ?? await AuthService.getSessionToken();
+      final uri = Uri.parse('$baseUrl$endpoint');
+      final res = await client.get(uri, headers: {
+        'X-Client-Platform': _clientPlatformHeader(),
+        if (authToken != null && authToken.isNotEmpty) 'Authorization': 'Bearer $authToken',
+      }).timeout(const Duration(seconds: 25));
+
+      if (res.statusCode == 401 && allowTokenRefresh) {
+        final refreshed = await AuthService.tryRefreshAccessToken();
+        if (refreshed) {
+          return await downloadBytes(endpoint, allowTokenRefresh: false);
+        }
+      }
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return res.bodyBytes;
+      }
+      return null;
+    } catch (e) {
+      debugPrint('ApiClient downloadBytes error ($endpoint): $e');
+      return null;
+    } finally {
+      if (shouldClose) client.close();
     }
   }
 }

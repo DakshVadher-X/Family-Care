@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:familycare/core/constants/app_colors.dart';
 import 'package:familycare/core/utils/device_utils.dart';
 import 'package:familycare/models/family_member_model.dart';
@@ -8,7 +9,10 @@ import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/family_service.dart';
 import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/widgets/family_chat_modal.dart';
+import 'package:familycare/features/family/presentation/widgets/edit_member_dialog.dart';
 import 'package:familycare/services/language_service.dart';
+import 'package:familycare/services/sync_queue_service.dart';
+import 'package:familycare/core/utils/id_utils.dart';
 
 class FamilyTab extends StatefulWidget {
   const FamilyTab({super.key});
@@ -23,208 +27,14 @@ class _FamilyTabState extends State<FamilyTab> {
   }
 
   void _showAddMemberDialog() {
-    final nameCtrl = TextEditingController();
-    final ageCtrl = TextEditingController();
-    final allergyCtrl = TextEditingController();
-    String bloodGroup = 'O+';
-    String relation = 'Parent';
-
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dialogBg = isDark ? AppColors.darkCard : AppColors.lightCard;
-    final textColor = isDark ? AppColors.textLight : AppColors.textDark;
-    final subtextColor =
-        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
-
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: dialogBg,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: [
-            const Icon(
-              Icons.person_add_rounded,
-              color: AppColors.secondaryTeal,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'add_member'.tr,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: textColor,
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Full Name',
-                    prefixIcon: Icon(Icons.person_outline_rounded),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: ageCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Age',
-                          prefixIcon: Icon(Icons.cake_outlined),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        isExpanded: true,
-                        dropdownColor: dialogBg,
-                        initialValue:
-                            [
-                              'A+',
-                              'A-',
-                              'B+',
-                              'B-',
-                              'O+',
-                              'O-',
-                              'AB+',
-                              'AB-',
-                            ].contains(bloodGroup)
-                            ? bloodGroup
-                            : 'O+',
-                        items: ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-']
-                            .map(
-                              (bg) => DropdownMenuItem(
-                                value: bg,
-                                child: Text(bg, overflow: TextOverflow.ellipsis),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (val) => bloodGroup = val ?? 'O+',
-                        decoration: const InputDecoration(
-                          labelText: 'Blood Type',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  dropdownColor: dialogBg,
-                  initialValue:
-                      [
-                        'Parent',
-                        'Grandparent',
-                        'Spouse',
-                        'Child',
-                        'Sibling',
-                        'Other',
-                      ].contains(relation)
-                      ? relation
-                      : 'Parent',
-                  items:
-                      [
-                            'Parent',
-                            'Grandparent',
-                            'Spouse',
-                            'Child',
-                            'Sibling',
-                            'Other',
-                          ]
-                          .map(
-                            (r) => DropdownMenuItem(
-                              value: r,
-                              child: Text(r, overflow: TextOverflow.ellipsis),
-                            ),
-                          )
-                          .toList(),
-                  onChanged: (val) => relation = val ?? 'Parent',
-                  decoration: const InputDecoration(
-                    labelText: 'Family Relationship',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: allergyCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Known Allergies (comma-separated)',
-                    hintText: 'e.g. Penicillin, Peanuts',
-                    prefixIcon: Icon(Icons.warning_amber_rounded),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: subtextColor),
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('cancel'.tr),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.secondaryTeal,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () async {
-              if (nameCtrl.text.trim().isNotEmpty) {
-                final allergies = allergyCtrl.text
-                    .split(',')
-                    .map((s) => s.trim())
-                    .where((s) => s.isNotEmpty)
-                    .toList();
-
-                final memberName = nameCtrl.text.trim();
-                final messenger = ScaffoldMessenger.of(context);
-                final nav = Navigator.of(ctx);
-                await FamilyService.addMember(
-                  FamilyMemberModel(
-                    id: 'mem-${DateTime.now().millisecondsSinceEpoch}',
-                    name: memberName,
-                    relation: relation,
-                    age: int.tryParse(ageCtrl.text.trim()) ?? 30,
-                    bloodType: bloodGroup,
-                    condition: 'Under Evaluation',
-                    allergies: allergies,
-                    caregiver: AuthService.currentUser.name.isNotEmpty
-                        ? '${AuthService.currentUser.name} (Admin)'
-                        : 'Family Admin',
-                    status: 'Profile Active',
-                    metric: 'Telemetry Syncing',
-                    color: AppColors.secondaryTeal,
-                    icon: Icons.person_rounded,
-                  ),
-                );
-                if (mounted) {
-                  nav.pop();
-                  messenger.showSnackBar(
-                    SnackBar(
-                      content: Text('$memberName added to Family Circle'),
-                    ),
-                  );
-                }
-              }
-            },
-            child: const Text('Add Member'),
-          ),
-        ],
-      ),
+      builder: (ctx) => const _AddMemberDialog(),
     );
+  }
+
+  void _showEditMemberDialog(FamilyMemberModel member) {
+    EditMemberDialog.show(context, member);
   }
 
   void _showRemoveMemberDialog(FamilyMemberModel member) {
@@ -367,7 +177,7 @@ class _FamilyTabState extends State<FamilyTab> {
     final textColor = isDark ? AppColors.textLight : AppColors.textDark;
     final subtextColor =
         isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
-    final inputBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+    final inputBg = isDark ? const Color(0xFF0F172A) : AppColors.lightCardSubtle;
     final borderColor =
         isDark ? const Color(0xFF1E293B) : AppColors.lightBorder;
 
@@ -978,7 +788,10 @@ class _FamilyTabState extends State<FamilyTab> {
                                               ),
                                               const SizedBox(width: 8),
                                               StatusChip(
-                                                label: member.bloodType,
+                                                label:
+                                                    member.bloodType.isNotEmpty
+                                                    ? member.bloodType
+                                                    : 'Not set',
                                                 color: AppColors.danger,
                                                 isFilled: true,
                                                 fontSize: 11,
@@ -1039,7 +852,24 @@ class _FamilyTabState extends State<FamilyTab> {
                                                 member,
                                               ),
                                         ),
-                                        if (canManage)
+                                        if (canManage) ...[
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            style: IconButton.styleFrom(
+                                              minimumSize: const Size(28, 28),
+                                              padding: const EdgeInsets.all(4),
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize.shrinkWrap,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.edit_outlined,
+                                              color: AppColors.primaryBlue,
+                                              size: 19,
+                                            ),
+                                            tooltip: 'Edit Member',
+                                            onPressed: () =>
+                                                _showEditMemberDialog(member),
+                                          ),
                                           IconButton(
                                             visualDensity: VisualDensity.compact,
                                             style: IconButton.styleFrom(
@@ -1057,6 +887,7 @@ class _FamilyTabState extends State<FamilyTab> {
                                             onPressed: () =>
                                                 _showRemoveMemberDialog(member),
                                           ),
+                                        ],
                                       ],
                                     ),
                                   ],
@@ -1148,6 +979,326 @@ class _FamilyTabState extends State<FamilyTab> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AddMemberDialog extends StatefulWidget {
+  const _AddMemberDialog();
+
+  @override
+  State<_AddMemberDialog> createState() => _AddMemberDialogState();
+}
+
+class _AddMemberDialogState extends State<_AddMemberDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _ageCtrl;
+  late final TextEditingController _allergyCtrl;
+
+  String _bloodGroup = 'O+';
+  String _relation = 'Parent';
+  String? _nameError;
+  String? _phoneError;
+  String? _ageError;
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController();
+    _phoneCtrl = TextEditingController();
+    _ageCtrl = TextEditingController();
+    _allergyCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _ageCtrl.dispose();
+    _allergyCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dialogBg = isDark ? AppColors.darkCard : AppColors.lightCard;
+    final textColor = isDark ? AppColors.textLight : AppColors.textDark;
+    final subtextColor =
+        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+
+    return AlertDialog(
+      backgroundColor: dialogBg,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Row(
+        children: [
+          const Icon(
+            Icons.person_add_rounded,
+            color: AppColors.secondaryTeal,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'add_member'.tr,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: textColor,
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Full Name',
+                  errorText: _nameError,
+                  prefixIcon: const Icon(Icons.person_outline_rounded),
+                ),
+                onChanged: (_) {
+                  if (_nameError != null) {
+                    setState(() => _nameError = null);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _phoneCtrl,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [
+                  FilteringTextInputFormatter.deny(RegExp(r'[a-zA-Z]')),
+                  FilteringTextInputFormatter.allow(RegExp(r'[\d\s+\-()]')),
+                ],
+                decoration: InputDecoration(
+                  labelText: 'Contact Number',
+                  hintText: '+91 XXXXX XXXXX',
+                  errorText: _phoneError,
+                  prefixIcon: const Icon(Icons.phone_outlined),
+                ),
+                onChanged: (_) {
+                  if (_phoneError != null) {
+                    setState(() => _phoneError = null);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _ageCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                      ],
+                      decoration: InputDecoration(
+                        labelText: 'Age',
+                        errorText: _ageError,
+                        prefixIcon: const Icon(Icons.cake_outlined),
+                      ),
+                      onChanged: (_) {
+                        if (_ageError != null) {
+                          setState(() => _ageError = null);
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      dropdownColor: dialogBg,
+                      initialValue: [
+                        'A+',
+                        'A-',
+                        'B+',
+                        'B-',
+                        'O+',
+                        'O-',
+                        'AB+',
+                        'AB-',
+                      ].contains(_bloodGroup)
+                          ? _bloodGroup
+                          : 'O+',
+                      items: ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-']
+                          .map(
+                            (bg) => DropdownMenuItem(
+                              value: bg,
+                              child: Text(bg, overflow: TextOverflow.ellipsis),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (val) => _bloodGroup = val ?? 'O+',
+                      decoration: const InputDecoration(
+                        labelText: 'Blood Type',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                dropdownColor: dialogBg,
+                initialValue: [
+                  'Parent',
+                  'Grandparent',
+                  'Spouse',
+                  'Child',
+                  'Sibling',
+                  'Other',
+                ].contains(_relation)
+                    ? _relation
+                    : 'Parent',
+                items: [
+                  'Parent',
+                  'Grandparent',
+                  'Spouse',
+                  'Child',
+                  'Sibling',
+                  'Other',
+                ]
+                    .map(
+                      (r) => DropdownMenuItem(
+                        value: r,
+                        child: Text(r, overflow: TextOverflow.ellipsis),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) => _relation = val ?? 'Parent',
+                decoration: const InputDecoration(
+                  labelText: 'Family Relationship',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _allergyCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Known Allergies (comma-separated)',
+                  hintText: 'e.g. Penicillin, Peanuts',
+                  prefixIcon: Icon(Icons.warning_amber_rounded),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: subtextColor),
+          onPressed: _isSaving ? null : () => Navigator.pop(context),
+          child: Text('cancel'.tr),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.secondaryTeal,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _isSaving
+              ? null
+              : () async {
+                  final cleanName = _nameCtrl.text.trim();
+                  final cleanPhone = _phoneCtrl.text.trim();
+                  final cleanAge = _ageCtrl.text.trim();
+
+                  bool hasError = false;
+                  if (cleanName.isEmpty) {
+                    _nameError = 'Full name is required';
+                    hasError = true;
+                  }
+                  if (cleanPhone.isEmpty) {
+                    _phoneError = 'Contact number is required';
+                    hasError = true;
+                  } else if (!FamilyMemberModel.isValidPhone(cleanPhone)) {
+                    _phoneError =
+                        'Enter a valid phone number (e.g. +91 98765 43210)';
+                    hasError = true;
+                  }
+                  if (cleanAge.isNotEmpty) {
+                    final ageVal = int.tryParse(cleanAge);
+                    if (ageVal == null || ageVal < 0 || ageVal > 130) {
+                      _ageError = 'Enter a valid age';
+                      hasError = true;
+                    }
+                  }
+
+                  if (hasError) {
+                    setState(() {});
+                    return;
+                  }
+
+                  setState(() => _isSaving = true);
+
+                  final allergies = _allergyCtrl.text
+                      .split(',')
+                      .map((s) => s.trim())
+                      .where((s) => s.isNotEmpty)
+                      .toList();
+
+                  final memberName = cleanName;
+                  final messenger = ScaffoldMessenger.of(context);
+                  final nav = Navigator.of(context);
+                  final success = await FamilyService.addMember(
+                    FamilyMemberModel(
+                      id: IdUtils.newUuid(),
+                      name: memberName,
+                      relation: _relation,
+                      age: int.tryParse(cleanAge) ?? 30,
+                      bloodType: _bloodGroup,
+                      condition: 'Under Evaluation',
+                      allergies: allergies,
+                      caregiver: AuthService.currentUser.name.isNotEmpty
+                          ? '${AuthService.currentUser.name} (Admin)'
+                          : 'Family Admin',
+                      status: 'Profile Active',
+                      metric: 'Telemetry Syncing',
+                      color: AppColors.secondaryTeal,
+                      icon: Icons.person_rounded,
+                      emergencyPhone: cleanPhone,
+                    ),
+                  );
+                  if (mounted) {
+                    if (success) {
+                      nav.pop();
+                      final msg = SyncQueueService.lastOperationQueuedOffline
+                          ? 'Saved on this device. Will upload when possible.'
+                          : '$memberName added to Family Circle';
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(msg)),
+                      );
+                    } else {
+                      setState(() => _isSaving = false);
+                      messenger.showSnackBar(
+                        const SnackBar(
+                          content: Text('Could not save. Please try again.'),
+                        ),
+                      );
+                    }
+                  }
+                },
+          child: _isSaving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text('Add Member'),
+        ),
+      ],
     );
   }
 }

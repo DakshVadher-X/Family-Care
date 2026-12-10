@@ -9,6 +9,7 @@ import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/widgets/qr_health_passport_modal.dart';
 import 'package:familycare/screens/tabs/vitals_tab.dart';
 import 'package:familycare/services/family_service.dart';
+import 'package:familycare/features/family/presentation/widgets/edit_member_dialog.dart';
 
 class MemberDetailScreen extends StatefulWidget {
   final FamilyMemberModel member;
@@ -69,7 +70,15 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
               widget.member.emergencyPhone,
             ),
           ),
-          if (canManage)
+          if (canManage) ...[
+            IconButton(
+              icon: const Icon(
+                Icons.edit_outlined,
+                color: AppColors.primaryBlue,
+              ),
+              tooltip: 'Edit Member',
+              onPressed: () => EditMemberDialog.show(context, widget.member),
+            ),
             IconButton(
               icon: const Icon(
                 Icons.delete_outline_rounded,
@@ -78,6 +87,7 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
               tooltip: 'Remove Member',
               onPressed: () => _showRemoveMemberDialog(context),
             ),
+          ],
         ],
       ),
       body: SingleChildScrollView(
@@ -138,7 +148,9 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
                             ),
                             const SizedBox(width: 8),
                             StatusChip(
-                              label: widget.member.bloodType,
+                              label: widget.member.bloodType.isNotEmpty
+                                  ? widget.member.bloodType
+                                  : 'Not set',
                               color: AppColors.danger,
                               isFilled: true,
                               fontSize: 12,
@@ -159,6 +171,31 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                        if (widget.member.contactNumber.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.phone_outlined,
+                                size: 14,
+                                color: AppColors.secondaryTeal,
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  widget.member.contactNumber,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: subtextColor,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),

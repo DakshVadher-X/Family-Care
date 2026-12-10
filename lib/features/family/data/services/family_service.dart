@@ -1,358 +1,400 @@
+import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:familycare/core/config/supabase_config.dart';
-import 'package:familycare/core/constants/app_config.dart';
-import 'package:familycare/core/database/supabase_tables.dart';
-import 'package:familycare/models/family_member_model.dart';
-import 'package:familycare/models/user_model.dart';
-import 'package:familycare/services/auth_service.dart';
-import 'package:familycare/services/mock_data.dart';
+
+import 'package:familycare/core/constants/sync_tables.dart';
+import 'package:familycare/core/network/api_client.dart';
+import 'package:familycare/core/network/api_endpoints.dart';
+import 'package:familycare/core/utils/id_utils.dart';
+import 'package:familycare/features/auth/data/models/user_model.dart';
+import 'package:familycare/features/auth/data/services/auth_service.dart';
+import 'package:familycare/features/family/data/models/family_member_model.dart';
 import 'package:familycare/services/sync_queue_service.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
 class FamilyService {
   static String get _keyFamilyMembers {
     final uid = AuthService.currentUser.id;
-    return uid.isNotEmpty
-        ? 'fc_family_members_v1_$uid'
-        : 'fc_family_members_v1';
+    return uid.isNotEmpty ? 'fc_family_members_v1_$uid' : 'fc_family_members_v1';
   }
 
   static String get _keySeeded {
     final uid = AuthService.currentUser.id;
-    return uid.isNotEmpty ? 'fc_seeded_v1_$uid' : 'fc_seeded_v1';
+    return uid.isNotEmpty ? 'fc_family_seeded_$uid' : 'fc_family_seeded_v1';
   }
 
+  static final Map<String, String> migratedMemberIdMap = {};
   static final List<FamilyMemberModel> _members = [];
   static bool _initialized = false;
+  static bool get isInitialized => _initialized;
+  static String? lastError;
+
   static final ValueNotifier<List<FamilyMemberModel>> membersNotifier =
-      ValueNotifier<List<FamilyMemberModel>>(List.unmodifiable(_members));
+      ValueNotifier<List<FamilyMemberModel>>([]);
 
-  static List<FamilyMemberModel> get currentMembers {
-    if (_initialized) return List.unmodifiable(_members);
-    return _members.isNotEmpty
-        ? List.unmodifiable(_members)
-        : MockDataStore.getInitialFamilyMembers();
-  }
+  static List<FamilyMemberModel> get currentMembers => List.unmodifiable(_members);
 
-  /// Returns a growable case-insensitive deduplicated list of non-empty trimmed member names.
+  static const List<Color> _palette = [
+    Color(0xFF0D9488),
+    Color(0xFF2563EB),
+    Color(0xFF7C3AED),
+    Color(0xFFEA580C),
+    Color(0xFFDB2777),
+    Color(0xFF059669),
+  ];
+
   static List<String> uniqueMemberNames() {
-    return currentMembers
-        .map((m) => m.name.trim())
-        .where((n) => n.isNotEmpty)
-        .fold<List<String>>([], (list, name) {
-          if (!list.any(
-            (existing) => existing.toLowerCase() == name.toLowerCase(),
-          )) {
-            list.add(name);
-          }
-          return list;
-        });
+    final seen = <String>{};
+    final result = <String>[];
+    for (final m in _members) {
+      if (seen.add(m.name)) result.add(m.name);
+    }
+    return result;
   }
 
-  /// Initialize FamilyService from persistent storage or seed data
   static Future<void> init() async {
-    _initialized = true;
-    final prefs = await SharedPreferences.getInstance();
-    final isSeeded = prefs.getBool(_keySeeded) ?? false;
-
-    if (!isSeeded) {
-      _members.clear();
-      if (AppConfig.kSeedDemoData) {
-        _members.addAll(MockDataStore.getInitialFamilyMembers());
-        await _persist();
-      }
-      await prefs.setBool(_keySeeded, true);
-    } else {
+    try {
+      final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_keyFamilyMembers);
-      _members.clear();
+
       if (jsonStr != null && jsonStr.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(jsonStr);
-          if (decoded is List) {
-            for (final item in decoded) {
-              if (item is Map<String, dynamic>) {
-                _members.add(FamilyMemberModel.fromJson(item));
-              }
-            }
-          }
-        } catch (e) {
-          debugPrint('FamilyService: parse error in stored members: $e');
-          if (AppConfig.kSeedDemoData) {
-            _members.addAll(MockDataStore.getInitialFamilyMembers());
-          }
-        }
-      } else if (AppConfig.kSeedDemoData) {
-        _members.addAll(MockDataStore.getInitialFamilyMembers());
-        await _persist();
+        final decoded = jsonDecode(jsonStr) as List;
+        _members
+          ..clear()
+          ..addAll(decoded.map((e) => FamilyMemberModel.fromJson(Map<String, dynamic>.from(e as Map))));
+      } else {
+        _members.clear();
+        await prefs.setBool(_keySeeded, true);
       }
-    }
 
-    membersNotifier.value = List.unmodifiable(_members);
+      _initialized = true;
+      membersNotifier.value = List.from(_members);
 
-    // If online with Supabase, pull fresh data in background
-    if (SupabaseConfig.isConfigured && AuthService.currentUser.id.isNotEmpty) {
-      fetchMembers();
+      if (ApiClient.hasActiveEndpoint && AuthService.currentUser.id.isNotEmpty) {
+        unawaited(fetchMembers());
+      }
+    } catch (e) {
+      debugPrint('FamilyService init error: $e');
     }
   }
 
   static Future<void> _persist() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final jsonStr = jsonEncode(_members.map((m) => m.toJson()).toList());
-      await prefs.setString(_keyFamilyMembers, jsonStr);
-      await prefs.setBool(_keySeeded, true);
+      await prefs.setString(
+        _keyFamilyMembers,
+        jsonEncode(_members.map((m) => m.toJson()).toList()),
+      );
     } catch (e) {
-      debugPrint('FamilyService: persist error: $e');
+      debugPrint('FamilyService persist error: $e');
     }
   }
 
-  /// Wipe all local family members data
-  static Future<void> clearData() async {
-    _initialized = true;
+  static void resetMemory() {
     _members.clear();
-    membersNotifier.value = List.unmodifiable(_members);
-    try {
-      final prefs = await SharedPreferences.getInstance();
+    _initialized = false;
+    membersNotifier.value = [];
+  }
+
+  static Future<void> clearData({bool deleteStorage = true}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (deleteStorage) {
       await prefs.remove(_keyFamilyMembers);
       await prefs.remove(_keySeeded);
-    } catch (e) {
-      debugPrint('FamilyService: clearData error: $e');
     }
+    resetMemory();
   }
 
-  /// Fetch family members from Supabase with local fallback
+  static FamilyMemberModel _fromApiDto(Map<String, dynamic> dto, int idx, {FamilyMemberModel? existing}) {
+    final id = dto['id']?.toString() ?? '';
+    final allergiesRaw = dto['allergies']?.toString() ?? '';
+    final allergies = allergiesRaw
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final relation = dto['relationship']?.toString() ?? 'Other';
+    final condition = dto['chronicConditions']?.toString() ?? '';
+
+    return FamilyMemberModel(
+      id: id,
+      name: dto['fullName']?.toString() ?? existing?.name ?? 'Member',
+      relation: relation,
+      age: (dto['age'] as num?)?.toInt() ?? existing?.age ?? 30,
+      bloodType: dto['bloodType']?.toString() ?? 'Unknown',
+      condition: condition.isNotEmpty ? condition : 'Healthy',
+      allergies: allergies,
+      caregiver: existing?.caregiver ??
+          (AuthService.currentUser.name.isNotEmpty ? AuthService.currentUser.name : 'Family Admin'),
+      status: existing?.status ?? 'Profile Active',
+      metric: existing?.metric ?? 'Synced with Portal',
+      color: existing?.color ?? _palette[idx % _palette.length],
+      icon: existing?.icon ?? Icons.person_rounded,
+      emergencyPhone: existing?.emergencyPhone ?? '',
+      hasTrackerBand: existing?.hasTrackerBand ?? false,
+      trackerBandModel: existing?.trackerBandModel,
+      batteryLevel: existing?.batteryLevel ?? 88,
+      lastSyncTime: existing?.lastSyncTime ?? 'Synced',
+      stepsToday: existing?.stepsToday ?? 4820,
+      stepGoal: existing?.stepGoal ?? 6000,
+      sleepHours: existing?.sleepHours ?? '7h 20m',
+      mood: existing?.mood ?? 'Calm & Good',
+      waterCups: existing?.waterCups ?? 5,
+      todaySymptoms: existing?.todaySymptoms ?? const [],
+      mealsChecked: existing?.mealsChecked ?? const {'Breakfast': true, 'Lunch': true, 'Dinner': false},
+    );
+  }
+
+  static Map<String, dynamic> _toApiPayload(FamilyMemberModel m) {
+    final dob = DateTime.now().subtract(Duration(days: (m.age.clamp(1, 120)) * 365));
+    final dobStr = '${dob.year.toString().padLeft(4, '0')}-'
+        '${dob.month.toString().padLeft(2, '0')}-'
+        '${dob.day.toString().padLeft(2, '0')}';
+    return {
+      'fullName': m.name.trim(),
+      'relationship': m.relation.trim().isEmpty ? 'Other' : m.relation.trim(),
+      'age': m.age,
+      'dateOfBirth': dobStr,
+      'bloodType': m.bloodType.trim().isEmpty ? 'Unknown' : m.bloodType.trim(),
+      'allergies': m.allergies.join(', '),
+      'chronicConditions': m.condition == 'Healthy' || m.condition == 'None' ? '' : m.condition,
+    };
+  }
+
   static Future<List<FamilyMemberModel>> fetchMembers() async {
-    if (SupabaseConfig.isConfigured && AuthService.currentUser.id.isNotEmpty) {
-      try {
-        final List<dynamic> rows = await SupabaseConfig.client
-            .from(SupabaseTables.familyMembers)
-            .select();
-
-        if (rows.isNotEmpty) {
-          _members.clear();
-          for (final row in rows) {
-            if (row is Map<String, dynamic>) {
-              _members.add(SupabaseTables.familyMemberFromRow(row));
-            }
-          }
-          membersNotifier.value = List.unmodifiable(_members);
-          await _persist();
-          return currentMembers;
-        }
-      } catch (e) {
-        debugPrint('FamilyService: fetchMembers error from Supabase: $e');
-      }
-    }
-    return currentMembers;
-  }
-
-  /// Add a new family member
-  static Future<bool> addMember(FamilyMemberModel newMember) async {
-    _initialized = true;
     try {
-      // Ensure safe ID
-      final memberWithId = (newMember.id.isEmpty)
-          ? newMember.copyWith(id: IdUtils.newUuid())
-          : newMember;
-
-      _members.add(memberWithId);
-      membersNotifier.value = List.unmodifiable(_members);
-      await _persist();
-
       final userId = AuthService.currentUser.id;
-      if (userId.isNotEmpty) {
-        final row = SupabaseTables.familyMemberToRow(memberWithId, userId);
+      if (ApiClient.hasActiveEndpoint && userId.isNotEmpty) {
+        final token = await AuthService.getSessionToken();
+        if (token != null && token.isNotEmpty) {
+          final res = await ApiClient.requestDetailed(ApiEndpoints.familyMembers, token: token);
+          if (res.isSuccess && res.data is Map && res.data['items'] is List) {
+            final rawItems = res.data['items'] as List;
+            final existingById = {for (final m in _members) m.id: m};
+            final serverItems = <FamilyMemberModel>[];
+            for (var i = 0; i < rawItems.length; i++) {
+              final map = Map<String, dynamic>.from(rawItems[i] as Map);
+              final id = map['id']?.toString() ?? '';
+              serverItems.add(_fromApiDto(map, i, existing: existingById[id]));
+            }
 
-        if (SupabaseConfig.isConfigured) {
-          try {
-            await SupabaseConfig.client
-                .from(SupabaseTables.familyMembers)
-                .upsert(row, onConflict: 'id');
-            return true;
-          } catch (e) {
-            debugPrint(
-              'FamilyService: addMember remote sync failed, queuing: $e',
-            );
+            final serverIds = serverItems.map((m) => m.id).toSet();
+            final pendingLocalIds = SyncQueueService.pendingRecordIdsForTable(SyncTables.familyMembers);
+            for (final local in _members) {
+              if (!serverIds.contains(local.id) && pendingLocalIds.contains(local.id)) {
+                serverItems.add(local);
+              }
+            }
+
+            _members
+              ..clear()
+              ..addAll(serverItems);
+            await _persist();
+            membersNotifier.value = List.from(_members);
+            lastError = null;
           }
         }
-
-        // Offline or Supabase call failed: enqueue for idempotent sync
-        await SyncQueueService.enqueue(
-          table: SupabaseTables.familyMembers,
-          action: 'upsert',
-          payload: row,
-          recordId: memberWithId.id,
-        );
       }
-
-      return true;
     } catch (e) {
-      debugPrint('FamilyService: addMember error: $e');
-      return false;
+      debugPrint('FamilyService: fetchMembers error (keeping local cache): $e');
     }
+    return List.from(_members);
   }
 
-  /// Checks whether a given user or current authenticated user is authorized to manage a family member.
-  static bool canUserManageMember(FamilyMemberModel member, [UserModel? user]) {
-    final activeUser = user ?? AuthService.currentUser;
-    // 1. Explicit admin/family admin role
-    if (activeUser.canManageFamily) {
-      return _members.any((m) => m.id == member.id);
-    }
+  static Future<bool> addMember(FamilyMemberModel newMember) async {
+    final cleanName = newMember.name.trim();
+    if (cleanName.isEmpty) return false;
+    final duplicate = _members.any((m) => m.name.trim().toLowerCase() == cleanName.toLowerCase());
+    if (duplicate) return false;
 
-    // 2. Assigned caregiver/admin for this member (e.g. member.caregiver contains user's name or user is Gojo)
-    if (activeUser.name.trim().isNotEmpty) {
-      final userLower = activeUser.name.trim().toLowerCase();
-      final caregiverLower = member.caregiver.trim().toLowerCase();
-      if (caregiverLower.contains(userLower) || userLower == 'gojo') {
-        return _members.any((m) => m.id == member.id);
-      }
-    }
+    final normalizedId = IdUtils.ensureId(newMember.id);
+    final memberWithId = newMember.copyWith(id: normalizedId);
+    final payload = _toApiPayload(memberWithId);
 
-    // 3. Authenticated circle owner fallback where caregiver designates user as admin
-    if (activeUser.id.isNotEmpty && _members.any((m) => m.id == member.id)) {
-      final userLower = activeUser.name.trim().toLowerCase();
-      if (member.caregiver.toLowerCase().contains('(admin)') &&
-          userLower.isNotEmpty &&
-          member.caregiver.toLowerCase().contains(userLower)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  /// Removes a member from the active family circle after enforcing authorization.
-  /// Returns true if removal succeeded, false otherwise.
-  static Future<bool> removeMember(
-    String memberId, {
-    UserModel? performingUser,
-  }) async {
-    _initialized = true;
-    final user = performingUser ?? AuthService.currentUser;
-    final member = getMemberById(memberId);
-    if (member == null) {
-      debugPrint('FamilyService: Member $memberId not found in active family circle');
-      return false;
-    }
-
-    if (!canUserManageMember(member, user)) {
-      debugPrint(
-        'FamilyService: Unauthorized removal attempt for member $memberId by user ${user.id} (${user.role})',
-      );
-      return false;
-    }
-
-    final index = _members.indexWhere((m) => m.id == memberId);
-    if (index == -1) return false;
-
-    final removedMember = _members.removeAt(index);
-    membersNotifier.value = List.unmodifiable(_members);
+    _members.add(memberWithId);
+    membersNotifier.value = List.from(_members);
     await _persist();
 
-    final userId = user.id;
-    if (userId.isNotEmpty) {
-      if (SupabaseConfig.isConfigured) {
-        try {
-          await SupabaseConfig.client
-              .from(SupabaseTables.familyMembers)
-              .delete()
-              .eq('id', memberId)
-              .eq('user_id', userId);
-          return true;
-        } on sb.PostgrestException catch (pe) {
-          debugPrint(
-            'FamilyService: Supabase delete error: ${pe.code} - ${pe.message}',
+    if (ApiClient.hasActiveEndpoint) {
+      final token = await AuthService.getSessionToken();
+      if (token != null && token.isNotEmpty) {
+        final res = await ApiClient.requestDetailed(
+          ApiEndpoints.familyMembers,
+          method: 'POST',
+          body: payload,
+          token: token,
+        );
+        if (res.isSuccess && res.data is Map) {
+          final serverMember = _fromApiDto(
+            Map<String, dynamic>.from(res.data as Map),
+            _members.length - 1,
+            existing: memberWithId,
           );
-          if (pe.code == '42501' || pe.code == 'PGRST301') {
-            // Permission denied on server: rollback local state
-            _members.insert(index, removedMember);
-            membersNotifier.value = List.unmodifiable(_members);
-            await _persist();
-            return false;
-          }
-        } catch (e) {
-          debugPrint('FamilyService: remote removeMember error: $e');
+          final idx = _members.indexWhere((m) => m.id == normalizedId);
+          if (idx != -1) _members[idx] = serverMember;
+          migratedMemberIdMap[normalizedId] = serverMember.id;
+          membersNotifier.value = List.from(_members);
+          await _persist();
+          SyncQueueService.lastOperationQueuedOffline = false;
+          lastError = null;
+          return true;
+        }
+        if (!res.isNetworkError) {
+          _members.removeWhere((m) => m.id == normalizedId);
+          membersNotifier.value = List.from(_members);
+          await _persist();
+          lastError = res.errorMessage;
+          return false;
         }
       }
-
-      await SyncQueueService.enqueue(
-        table: SupabaseTables.familyMembers,
-        action: 'delete',
-        payload: {
-          'id': memberId,
-          'user_id': userId,
-          'name': removedMember.name,
-        },
-        recordId: memberId,
-      );
     }
 
+    await SyncQueueService.enqueue(
+      table: SyncTables.familyMembers,
+      action: 'upsert',
+      recordId: normalizedId,
+      payload: payload,
+    );
     return true;
   }
 
-  /// Assign caregiver to a specific member
-  static Future<bool> assignCaregiver(
-    String memberId,
-    String caregiverName,
-  ) async {
-    final index = _members.indexWhere((m) => m.id == memberId);
-    if (index != -1) {
-      _members[index] = _members[index].copyWith(caregiver: caregiverName);
-      membersNotifier.value = List.unmodifiable(_members);
-      await _persist();
-
-      if (SupabaseConfig.isConfigured &&
-          AuthService.currentUser.id.isNotEmpty) {
-        try {
-          await SupabaseConfig.client
-              .from(SupabaseTables.familyMembers)
-              .update({
-                'caregiver': caregiverName,
-                'updated_at': DateTime.now().toIso8601String(),
-              })
-              .eq('id', memberId);
-        } catch (e) {
-          debugPrint('FamilyService: assignCaregiver remote error: $e');
-        }
-      }
-      return true;
-    }
+  static bool canUserManageMember(FamilyMemberModel member, [UserModel? user]) {
+    final current = user ?? AuthService.currentUser;
+    if (current.canManageFamily) return true;
+    final cg = member.caregiver.trim().toLowerCase();
+    final uname = current.name.trim().toLowerCase();
+    if (uname.isNotEmpty && cg.contains(uname)) return true;
     return false;
   }
 
-  /// Get member by ID
+  static Future<bool> removeMember(String id, {UserModel? performingUser}) async {
+    final index = _members.indexWhere((m) => m.id == id);
+    if (index == -1) return false;
+    if (!canUserManageMember(_members[index], performingUser)) return false;
+
+    final removed = _members[index];
+    if (ApiClient.hasActiveEndpoint && IdUtils.isServerId(id)) {
+      final token = await AuthService.getSessionToken();
+      if (token != null && token.isNotEmpty) {
+        final res = await ApiClient.requestDetailed(
+          ApiEndpoints.familyMemberById(id),
+          method: 'DELETE',
+          token: token,
+        );
+        if (!res.isSuccess && !res.isNetworkError && res.statusCode != 404) {
+          lastError = res.errorMessage;
+          return false;
+        }
+        if (res.isNetworkError) {
+          await SyncQueueService.enqueue(
+            table: SyncTables.familyMembers,
+            action: 'delete',
+            recordId: id,
+            payload: {'id': id},
+          );
+        } else {
+          SyncQueueService.lastOperationQueuedOffline = false;
+        }
+      } else {
+        await SyncQueueService.enqueue(
+          table: SyncTables.familyMembers,
+          action: 'delete',
+          recordId: id,
+          payload: {'id': id},
+        );
+      }
+    } else if (IdUtils.isServerId(id)) {
+      await SyncQueueService.enqueue(
+        table: SyncTables.familyMembers,
+        action: 'delete',
+        recordId: id,
+        payload: {'id': id},
+      );
+    }
+
+    _members.removeWhere((m) => m.id == removed.id);
+    membersNotifier.value = List.from(_members);
+    await _persist();
+    return true;
+  }
+
+  static Future<bool> updateMember(
+    FamilyMemberModel updatedMember, {
+    UserModel? performingUser,
+  }) async {
+    final index = _members.indexWhere((m) => m.id == updatedMember.id);
+    if (index == -1) return false;
+    if (!canUserManageMember(_members[index], performingUser)) return false;
+
+    final targetId = updatedMember.id;
+    final payload = _toApiPayload(updatedMember);
+
+    if (ApiClient.hasActiveEndpoint && IdUtils.isServerId(targetId)) {
+      final token = await AuthService.getSessionToken();
+      if (token != null && token.isNotEmpty) {
+        final res = await ApiClient.requestDetailed(
+          ApiEndpoints.familyMemberById(targetId),
+          method: 'PUT',
+          body: payload,
+          token: token,
+        );
+        if (res.isSuccess && res.data is Map) {
+          _members[index] = _fromApiDto(
+            Map<String, dynamic>.from(res.data as Map),
+            index,
+            existing: updatedMember,
+          );
+          membersNotifier.value = List.from(_members);
+          await _persist();
+          SyncQueueService.lastOperationQueuedOffline = false;
+          return true;
+        }
+        if (!res.isNetworkError) {
+          lastError = res.errorMessage;
+          return false;
+        }
+      }
+    }
+
+    _members[index] = updatedMember;
+    membersNotifier.value = List.from(_members);
+    await _persist();
+    await SyncQueueService.enqueue(
+      table: SyncTables.familyMembers,
+      action: 'upsert',
+      recordId: targetId,
+      payload: payload,
+    );
+    return true;
+  }
+
+  static Future<bool> assignCaregiver(String memberId, String caregiverName) async {
+    final index = _members.indexWhere((m) => m.id == memberId);
+    if (index == -1) return false;
+    _members[index] = _members[index].copyWith(caregiver: caregiverName);
+    membersNotifier.value = List.from(_members);
+    await _persist();
+    return true;
+  }
+
   static FamilyMemberModel? getMemberById(String id) {
     try {
       return _members.firstWhere((m) => m.id == id);
-    } catch (e) {
-      debugPrint('FamilyService: getMemberById($id) not found: $e');
+    } catch (_) {
       return null;
     }
   }
 
-  /// Get member by name
   static FamilyMemberModel? getMemberByName(String name) {
-    final query = name.trim().toLowerCase();
-    if (query.isEmpty) return null;
+    final clean = name.trim().toLowerCase();
     try {
-      return _members.firstWhere(
-        (m) => m.name.trim().toLowerCase() == query,
-      );
+      return _members.firstWhere((m) => m.name.trim().toLowerCase() == clean);
     } catch (_) {
-      try {
-        return _members.firstWhere(
-          (m) => m.name.toLowerCase().contains(query),
-        );
-      } catch (_) {
-        return null;
-      }
+      return null;
     }
   }
 
-  /// Update daily wellness log (mood, water, symptoms, meals)
   static bool updateWellness(
     String memberId, {
     String? mood,
@@ -360,117 +402,37 @@ class FamilyService {
     List<String>? symptoms,
     Map<String, bool>? meals,
   }) {
-    final index = _members.indexWhere(
-      (m) => m.id == memberId || m.name.toLowerCase() == memberId.toLowerCase(),
+    final index = _members.indexWhere((m) => m.id == memberId);
+    if (index == -1) return false;
+    _members[index] = _members[index].copyWith(
+      mood: mood,
+      waterCups: waterCups,
+      todaySymptoms: symptoms,
+      mealsChecked: meals,
     );
-    if (index != -1) {
-      final current = _members[index];
-      final updated = current.copyWith(
-        mood: mood ?? current.mood,
-        waterCups: waterCups ?? current.waterCups,
-        todaySymptoms: symptoms ?? current.todaySymptoms,
-        mealsChecked: meals ?? current.mealsChecked,
-      );
-      _members[index] = updated;
-      membersNotifier.value = List.unmodifiable(_members);
-      _persist();
-
-      if (SupabaseConfig.isConfigured &&
-          AuthService.currentUser.id.isNotEmpty) {
-        final updateMap = <String, dynamic>{
-          'updated_at': DateTime.now().toIso8601String(),
-        };
-        if (mood != null) updateMap['mood'] = mood;
-        if (waterCups != null) updateMap['water_cups'] = waterCups;
-        if (symptoms != null) updateMap['today_symptoms'] = symptoms;
-        if (meals != null) updateMap['meals_checked'] = meals;
-
-        SupabaseConfig.client
-            .from(SupabaseTables.familyMembers)
-            .update(updateMap)
-            .eq('id', updated.id)
-            .catchError((e) {
-              debugPrint('FamilyService: updateWellness remote error: $e');
-            });
-      }
-      return true;
-    }
-    return false;
+    membersNotifier.value = List.from(_members);
+    unawaited(_persist());
+    return true;
   }
 
-  /// Toggle tracker band pairing
-  static bool toggleTrackerBand(
-    String memberId,
-    bool hasBand, {
-    String? model,
-  }) {
-    final index = _members.indexWhere(
-      (m) => m.id == memberId || m.name.toLowerCase() == memberId.toLowerCase(),
+  static bool toggleTrackerBand(String memberId, bool enabled, {String? model}) {
+    final index = _members.indexWhere((m) => m.id == memberId);
+    if (index == -1) return false;
+    _members[index] = _members[index].copyWith(
+      hasTrackerBand: enabled,
+      trackerBandModel: model,
     );
-    if (index != -1) {
-      final current = _members[index];
-      final updated = current.copyWith(
-        hasTrackerBand: hasBand,
-        trackerBandModel: hasBand
-            ? (model ?? 'Fitbit Charge 6 (Senior Auto-Sync)')
-            : null,
-        lastSyncTime: hasBand ? 'Just now' : current.lastSyncTime,
-      );
-      _members[index] = updated;
-      membersNotifier.value = List.unmodifiable(_members);
-      _persist();
-
-      if (SupabaseConfig.isConfigured &&
-          AuthService.currentUser.id.isNotEmpty) {
-        SupabaseConfig.client
-            .from(SupabaseTables.familyMembers)
-            .update({
-              'has_tracker_band': hasBand,
-              'tracker_band_model': updated.trackerBandModel,
-              'last_sync_time': updated.lastSyncTime,
-              'updated_at': DateTime.now().toIso8601String(),
-            })
-            .eq('id', updated.id)
-            .catchError((e) {
-              debugPrint('FamilyService: toggleTrackerBand remote error: $e');
-            });
-      }
-      return true;
-    }
-    return false;
+    membersNotifier.value = List.from(_members);
+    unawaited(_persist());
+    return true;
   }
 
-  /// Trigger simulated re-sync for tracker band
   static bool resyncTrackerBand(String memberId) {
-    final index = _members.indexWhere(
-      (m) => m.id == memberId || m.name.toLowerCase() == memberId.toLowerCase(),
-    );
-    if (index != -1) {
-      final current = _members[index];
-      final updated = current.copyWith(
-        lastSyncTime: 'Just now',
-        stepsToday: current.stepsToday + 120,
-      );
-      _members[index] = updated;
-      membersNotifier.value = List.unmodifiable(_members);
-      _persist();
-
-      if (SupabaseConfig.isConfigured &&
-          AuthService.currentUser.id.isNotEmpty) {
-        SupabaseConfig.client
-            .from(SupabaseTables.familyMembers)
-            .update({
-              'last_sync_time': updated.lastSyncTime,
-              'steps_today': updated.stepsToday,
-              'updated_at': DateTime.now().toIso8601String(),
-            })
-            .eq('id', updated.id)
-            .catchError((e) {
-              debugPrint('FamilyService: resyncTrackerBand remote error: $e');
-            });
-      }
-      return true;
-    }
-    return false;
+    final index = _members.indexWhere((m) => m.id == memberId);
+    if (index == -1 || !_members[index].hasTrackerBand) return false;
+    _members[index] = _members[index].copyWith(lastSyncTime: 'Just now');
+    membersNotifier.value = List.from(_members);
+    unawaited(_persist());
+    return true;
   }
 }

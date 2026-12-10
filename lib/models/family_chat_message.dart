@@ -37,4 +37,24 @@ class FamilyChatMessage {
         isMe: json['isMe'] as bool? ?? false,
         quickTag: json['quickTag'] as String?,
       );
+
+  FamilyChatMessage copyWith({
+    String? id,
+    String? senderName,
+    String? senderRole,
+    String? text,
+    DateTime? timestamp,
+    bool? isMe,
+    String? quickTag,
+  }) {
+    return FamilyChatMessage(
+      id: id ?? this.id,
+      senderName: senderName ?? this.senderName,
+      senderRole: senderRole ?? this.senderRole,
+      text: text ?? this.text,
+      timestamp: timestamp ?? this.timestamp,
+      isMe: isMe ?? this.isMe,
+      quickTag: quickTag ?? this.quickTag,
+    );
+  }
 }

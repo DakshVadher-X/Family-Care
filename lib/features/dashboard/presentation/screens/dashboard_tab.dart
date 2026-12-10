@@ -22,6 +22,8 @@ import 'package:familycare/services/language_service.dart';
 import 'package:familycare/screens/tabs/vitals_tab.dart';
 import 'package:familycare/models/vitals_model.dart';
 import 'package:familycare/services/vitals_service.dart';
+import 'package:familycare/services/sync_queue_service.dart';
+import 'package:familycare/core/utils/id_utils.dart';
 
 class DashboardTab extends StatefulWidget {
   final VoidCallback onNavigateToFamily;
@@ -44,7 +46,7 @@ class DashboardTab extends StatefulWidget {
 class _DashboardTabState extends State<DashboardTab> {
   String _selectedMemberFilter = 'All';
   String? _selectedMemberId;
-  String _selectedTimeSlot = 'Morning';
+  String _selectedTimeSlot = MedicineService.slotForHour(DateTime.now().hour);
   bool _showLowStockPopUp = true;
   Timer? _lowStockTimer;
 
@@ -68,6 +70,7 @@ class _DashboardTabState extends State<DashboardTab> {
   @override
   void initState() {
     super.initState();
+    _selectedTimeSlot = MedicineService.slotForHour(DateTime.now().hour);
     // Auto-dismiss transient low stock reminder after 10 seconds
     _lowStockTimer = Timer(const Duration(seconds: 10), () {
       if (mounted) {
@@ -407,11 +410,14 @@ class _DashboardTabState extends State<DashboardTab> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: _timeSlots.map((slot) {
                         final isSelected = _selectedTimeSlot == slot;
-                        final count = MedicineService.getMedicinesBySlot(
+                        final slotMeds = MedicineService.getMedicinesBySlot(
                           slot,
                           memberFilter: _selectedMemberFilter,
                           memberId: _selectedMemberId,
-                        ).length;
+                        );
+                        final totalCount = slotMeds.length;
+                        final takenCount =
+                            slotMeds.where((m) => m.isTaken).length;
 
                         return Expanded(
                           child: GestureDetector(
@@ -452,7 +458,9 @@ class _DashboardTabState extends State<DashboardTab> {
                                   FittedBox(
                                     fit: BoxFit.scaleDown,
                                     child: Text(
-                                      '$count dose${count == 1 ? '' : 's'}',
+                                      totalCount > 0
+                                          ? '$takenCount/$totalCount doses'
+                                          : '0 doses',
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: isSelected
@@ -583,7 +591,7 @@ class _DashboardTabState extends State<DashboardTab> {
                           color: med.isTaken
                               ? AppColors.secondaryTeal.withValues(alpha: 0.35)
                               : (isDark
-                                    ? const Color(0xFF1E293B)
+                                    ? AppColors.darkBorder
                                     : AppColors.lightBorder),
                           width: 1.0,
                         ),
@@ -655,6 +663,13 @@ class _DashboardTabState extends State<DashboardTab> {
                                   spacing: 6,
                                   runSpacing: 4,
                                   children: [
+                                    if (_selectedMemberFilter == 'All' ||
+                                        _selectedMemberFilter == 'All Family')
+                                      StatusChip(
+                                        label: med.forWhom,
+                                        color: Color(med.colorValue),
+                                        fontSize: 12,
+                                      ),
                                     StatusChip(
                                       label: med.dosage,
                                       color: AppColors.primaryBlue,
@@ -801,7 +816,7 @@ class _DashboardTabState extends State<DashboardTab> {
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(
                     color: isDark
-                        ? const Color(0xFF1E293B)
+                        ? AppColors.darkBorder
                         : AppColors.lightBorder,
                     width: 1.0,
                   ),
@@ -883,8 +898,10 @@ class _DashboardTabState extends State<DashboardTab> {
                                 borderRadius: BorderRadius.circular(10),
                               ),
                             ),
-                            onPressed: () =>
-                                DeviceUtils.makePhoneCall(context, next.phone),
+                            onPressed: next.phone.trim().isNotEmpty
+                                ? () =>
+                                    DeviceUtils.makePhoneCall(context, next.phone)
+                                : null,
                             icon: const Icon(Icons.phone_rounded, size: 16),
                             label: FittedBox(
                               fit: BoxFit.scaleDown,
@@ -1127,7 +1144,7 @@ class _DashboardTabState extends State<DashboardTab> {
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
                         color: isDark
-                            ? const Color(0xFF1E293B)
+                            ? AppColors.darkBorder
                             : AppColors.lightBorder,
                         width: 1.0,
                       ),
@@ -1244,12 +1261,12 @@ class _DashboardTabState extends State<DashboardTab> {
         decoration: BoxDecoration(
           color: isSelected
               ? color
-              : (isDark ? AppColors.darkCard : Colors.white),
+              : (isDark ? AppColors.darkCard : AppColors.lightCard),
           borderRadius: BorderRadius.circular(24),
           border: Border.all(
             color: isSelected
                 ? color
-                : (isDark ? const Color(0xFF1E293B) : AppColors.lightBorder),
+                : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
             width: 1.2,
           ),
           boxShadow: [
@@ -1303,7 +1320,7 @@ class _DashboardTabState extends State<DashboardTab> {
           color: cardColor,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: isDark ? const Color(0xFF1E293B) : AppColors.lightBorder,
+            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
             width: 1.0,
           ),
           boxShadow: [
@@ -1367,7 +1384,7 @@ class _DashboardTabState extends State<DashboardTab> {
             color: cardColor,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color: isDark ? const Color(0xFF1E293B) : AppColors.lightBorder,
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
               width: 1.0,
             ),
             boxShadow: [
@@ -1630,466 +1647,29 @@ class _DashboardTabState extends State<DashboardTab> {
   }
 
   void _showLogVitalDialog() {
-    final sysCtrl = TextEditingController(text: '120');
-    final diaCtrl = TextEditingController(text: '80');
-    final glucCtrl = TextEditingController(text: '95');
-    final hrCtrl = TextEditingController(text: '72');
-    final spo2Ctrl = TextEditingController(text: '98');
-    final weightCtrl = TextEditingController(text: '65.0');
-    final notesCtrl = TextEditingController();
-    String contextType = 'Fasting';
+    final targetMember = (_selectedMemberFilter == 'All' ||
+            _selectedMemberFilter == 'All Family')
+        ? (FamilyService.currentMembers.isNotEmpty
+            ? FamilyService.currentMembers.first.name
+            : 'Family Member')
+        : _selectedMemberFilter;
 
     showDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final targetMember =
-              (_selectedMemberFilter == 'All' ||
-                  _selectedMemberFilter == 'All Family')
-              ? (FamilyService.currentMembers.isNotEmpty
-                    ? FamilyService.currentMembers.first.name
-                    : 'Family Member')
-              : _selectedMemberFilter;
-
-          return AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
-            ),
-            title: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppColors.primaryBlue.withValues(alpha: 0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.monitor_heart_rounded,
-                    color: AppColors.primaryBlue,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'Log Health Metrics',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Patient: $targetMember',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                      color: AppColors.secondaryTeal,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: sysCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Systolic BP',
-                            suffixText: 'mmHg',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: diaCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Diastolic BP',
-                            suffixText: 'mmHg',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: glucCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Glucose',
-                            suffixText: 'mg/dL',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: (contextType == 'Post-meal')
-                              ? 'Post-meal'
-                              : 'Fasting',
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'Fasting',
-                              child: Text(
-                                'Fasting',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Post-meal',
-                              child: Text(
-                                'Post-meal',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                          ],
-                          onChanged: (val) => setDialogState(
-                            () => contextType = val ?? 'Fasting',
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: 'Context',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: hrCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Heart Rate',
-                            suffixText: 'bpm',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: spo2Ctrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Oxygen SpO2',
-                            suffixText: '%',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: weightCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'Weight',
-                      suffixText: 'kg',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: notesCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Clinical Notes',
-                      hintText: 'e.g. Rested after walk',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryBlue,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                onPressed: () async {
-                  await VitalsService.logVital(
-                    memberName: targetMember,
-                    bloodPressureSys: int.tryParse(sysCtrl.text) ?? 120,
-                    bloodPressureDia: int.tryParse(diaCtrl.text) ?? 80,
-                    bloodGlucose: int.tryParse(glucCtrl.text) ?? 95,
-                    glucoseContext: contextType,
-                    heartRate: int.tryParse(hrCtrl.text) ?? 72,
-                    spo2: int.tryParse(spo2Ctrl.text) ?? 98,
-                    weight: double.tryParse(weightCtrl.text) ?? 65.0,
-                    notes: notesCtrl.text,
-                  );
-                  if (ctx.mounted) {
-                    Navigator.pop(ctx);
-                  }
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        backgroundColor: AppColors.success,
-                        content: Text('Health metrics logged and analyzed!'),
-                      ),
-                    );
-                  }
-                },
-                child: const Text('Save Metric'),
-              ),
-            ],
-          );
-        },
-      ),
+      builder: (ctx) => _LogVitalDialog(targetMember: targetMember),
     );
   }
 
-  void _showAddMedicineDialog() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dialogBg = isDark ? AppColors.darkCard : AppColors.lightCard;
-    final textColor = isDark ? AppColors.textLight : AppColors.textDark;
-    final subtextColor =
-        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
-    final inputBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
-    final borderColor =
-        isDark ? const Color(0xFF1E293B) : AppColors.lightBorder;
-
-    final nameCtrl = TextEditingController();
-    final dosageCtrl = TextEditingController();
-    String selectedSlot = _timeSlots.first;
-
-    final availableMembers = FamilyService.uniqueMemberNames();
-    if (availableMembers.isEmpty) {
-      final currentUserName = AuthService.currentUser.name.trim();
-      availableMembers.add(
-        currentUserName.isNotEmpty ? currentUserName : 'Family Member',
-      );
-    }
-
-    String selectedMember = availableMembers.first;
-    if (_selectedMemberFilter != 'All' &&
-        _selectedMemberFilter != 'All Family' &&
-        availableMembers.any(
-          (m) => m.toLowerCase() == _selectedMemberFilter.trim().toLowerCase(),
-        )) {
-      selectedMember = availableMembers.firstWhere(
-        (m) => m.toLowerCase() == _selectedMemberFilter.trim().toLowerCase(),
-      );
-    }
-
-    InputDecoration inputDecoration(String labelText) {
-      return InputDecoration(
-        labelText: labelText,
-        labelStyle: TextStyle(fontSize: 13, color: subtextColor),
-        filled: true,
-        fillColor: inputBg,
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: borderColor),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: borderColor),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide:
-              const BorderSide(color: AppColors.secondaryTeal, width: 1.5),
-        ),
-      );
-    }
-
-    showDialog(
+  Future<void> _showAddMedicineDialog() async {
+    final addedSlot = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: dialogBg,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: borderColor, width: 1.0),
-        ),
-        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-        actionsPadding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: AppColors.secondaryTeal.withValues(alpha: 0.15),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.medication_rounded,
-                color: AppColors.secondaryTeal,
-                size: 22,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'add_prescription_title'.tr,
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                  color: textColor,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(height: 4),
-                TextField(
-                  controller: nameCtrl,
-                  style: TextStyle(color: textColor, fontSize: 14),
-                  decoration: inputDecoration(
-                    '${'med_name'.tr} (e.g. Lisinopril)',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: dosageCtrl,
-                  style: TextStyle(color: textColor, fontSize: 14),
-                  decoration: inputDecoration(
-                    '${'dosage'.tr} (e.g. 10mg Tablet)',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _timeSlots.contains(selectedSlot)
-                      ? selectedSlot
-                      : _timeSlots.first,
-                  isExpanded: true,
-                  dropdownColor: dialogBg,
-                  style: TextStyle(color: textColor, fontSize: 14),
-                  decoration: inputDecoration('Schedule Time Slot'),
-                  items: _timeSlots
-                      .map(
-                        (s) => DropdownMenuItem(
-                          value: s,
-                          child: Text(
-                            s,
-                            style: TextStyle(color: textColor),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (val) => selectedSlot = val ?? _timeSlots.first,
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: availableMembers.contains(selectedMember)
-                      ? selectedMember
-                      : availableMembers.first,
-                  isExpanded: true,
-                  dropdownColor: dialogBg,
-                  style: TextStyle(color: textColor, fontSize: 14),
-                  decoration: inputDecoration('Family Member'),
-                  items: availableMembers
-                      .map(
-                        (m) => DropdownMenuItem(
-                          value: m,
-                          child: Text(
-                            m,
-                            style: TextStyle(color: textColor),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (val) =>
-                      selectedMember = val ?? availableMembers.first,
-                ),
-                const SizedBox(height: 4),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            style: TextButton.styleFrom(
-              foregroundColor: subtextColor,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            ),
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('cancel'.tr),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.secondaryTeal,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            onPressed: () async {
-              if (nameCtrl.text.trim().isNotEmpty) {
-                final messenger = ScaffoldMessenger.of(context);
-                final nav = Navigator.of(ctx);
-                final medName = nameCtrl.text.trim();
-                final medDosage = dosageCtrl.text.trim().isEmpty
-                    ? '1 dose'
-                    : dosageCtrl.text.trim();
-                final matchedMember =
-                    FamilyService.getMemberByName(selectedMember);
-                await MedicineService.addMedicine(
-                  MedicineModel(
-                    id: 'med-${DateTime.now().millisecondsSinceEpoch}',
-                    name: medName,
-                    dosage: medDosage,
-                    time: MedicineService.defaultTimeForSlot(selectedSlot),
-                    slot: selectedSlot,
-                    forWhom: selectedMember,
-                    memberId: matchedMember?.id,
-                    instructions: 'Take as directed with water',
-                    colorValue: matchedMember != null
-                        ? matchedMember.color.toARGB32()
-                        : 0xFF2563EB,
-                  ),
-                );
-                if (mounted) {
-                  nav.pop();
-                  messenger.showSnackBar(
-                    SnackBar(
-                      content: Text('Prescription added for $selectedMember'),
-                    ),
-                  );
-                }
-              }
-            },
-            child: Text(
-              'save_dose'.tr,
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
+      builder: (ctx) => _AddMedicineDialog(
+        selectedMemberFilter: _selectedMemberFilter,
       ),
     );
+    if (addedSlot != null && mounted && _timeSlots.contains(addedSlot)) {
+      setState(() => _selectedTimeSlot = addedSlot);
+    }
   }
 
   void _showDeleteMedicineDialog(BuildContext context, MedicineModel med) {
@@ -2138,6 +1718,698 @@ class _DashboardTabState extends State<DashboardTab> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _LogVitalDialog extends StatefulWidget {
+  final String targetMember;
+
+  const _LogVitalDialog({required this.targetMember});
+
+  @override
+  State<_LogVitalDialog> createState() => _LogVitalDialogState();
+}
+
+class _LogVitalDialogState extends State<_LogVitalDialog> {
+  late final TextEditingController _sysCtrl;
+  late final TextEditingController _diaCtrl;
+  late final TextEditingController _glucCtrl;
+  late final TextEditingController _hrCtrl;
+  late final TextEditingController _spo2Ctrl;
+  late final TextEditingController _weightCtrl;
+  late final TextEditingController _notesCtrl;
+  String _contextType = 'Fasting';
+
+  @override
+  void initState() {
+    super.initState();
+    _sysCtrl = TextEditingController(text: '120');
+    _diaCtrl = TextEditingController(text: '80');
+    _glucCtrl = TextEditingController(text: '95');
+    _hrCtrl = TextEditingController(text: '72');
+    _spo2Ctrl = TextEditingController(text: '98');
+    _weightCtrl = TextEditingController(text: '65.0');
+    _notesCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _sysCtrl.dispose();
+    _diaCtrl.dispose();
+    _glucCtrl.dispose();
+    _hrCtrl.dispose();
+    _spo2Ctrl.dispose();
+    _weightCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+      ),
+      title: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: AppColors.primaryBlue.withValues(alpha: 0.15),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.monitor_heart_rounded,
+              color: AppColors.primaryBlue,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Log Health Metrics',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Patient: ${widget.targetMember}',
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+                color: AppColors.secondaryTeal,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _sysCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Systolic BP',
+                      suffixText: 'mmHg',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _diaCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Diastolic BP',
+                      suffixText: 'mmHg',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _glucCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Glucose',
+                      suffixText: 'mg/dL',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: (_contextType == 'Post-meal')
+                        ? 'Post-meal'
+                        : 'Fasting',
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'Fasting',
+                        child: Text(
+                          'Fasting',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Post-meal',
+                        child: Text(
+                          'Post-meal',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) => setState(
+                      () => _contextType = val ?? 'Fasting',
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Context',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _hrCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Heart Rate',
+                      suffixText: 'bpm',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _spo2Ctrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Oxygen SpO2',
+                      suffixText: '%',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _weightCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Weight',
+                suffixText: 'kg',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _notesCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Clinical Notes',
+                hintText: 'e.g. Rested after walk',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primaryBlue,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed: () async {
+            final messenger = ScaffoldMessenger.of(context);
+            final nav = Navigator.of(context);
+            await VitalsService.logVital(
+              memberName: widget.targetMember,
+              bloodPressureSys: int.tryParse(_sysCtrl.text) ?? 120,
+              bloodPressureDia: int.tryParse(_diaCtrl.text) ?? 80,
+              bloodGlucose: int.tryParse(_glucCtrl.text) ?? 95,
+              glucoseContext: _contextType,
+              heartRate: int.tryParse(_hrCtrl.text) ?? 72,
+              spo2: int.tryParse(_spo2Ctrl.text) ?? 98,
+              weight: double.tryParse(_weightCtrl.text) ?? 65.0,
+              notes: _notesCtrl.text,
+            );
+            if (mounted) {
+              nav.pop();
+              messenger.showSnackBar(
+                const SnackBar(
+                  backgroundColor: AppColors.success,
+                  content: Text('Health metrics logged and analyzed!'),
+                ),
+              );
+            }
+          },
+          child: const Text('Save Metric'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddMedicineDialog extends StatefulWidget {
+  final String selectedMemberFilter;
+
+  const _AddMedicineDialog({required this.selectedMemberFilter});
+
+  @override
+  State<_AddMedicineDialog> createState() => _AddMedicineDialogState();
+}
+
+class _AddMedicineDialogState extends State<_AddMedicineDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _dosageCtrl;
+  late final TextEditingController _stockCtrl;
+  late final TextEditingController _instructionsCtrl;
+  static const List<({String slot, String time, String label})> _timeSlotOptions = [
+    (slot: 'Morning', time: '8:00 AM', label: 'Morning (08:00 AM)'),
+    (slot: 'Afternoon', time: '1:00 PM', label: 'Afternoon (01:00 PM)'),
+    (slot: 'Evening', time: '6:00 PM', label: 'Evening (06:00 PM)'),
+    (slot: 'Night', time: '9:00 PM', label: 'Night (09:00 PM)'),
+    (slot: 'Night', time: '10:30 PM', label: 'Before Bed (10:30 PM)'),
+  ];
+  static const List<String> _mealTimingOptions = [
+    'Before Breakfast',
+    'After Breakfast',
+    'Before Lunch',
+    'After Lunch',
+    'Before Dinner',
+    'After Dinner',
+    'With Food',
+    'Empty Stomach',
+  ];
+
+  late String _selectedSlotLabel;
+  late TimeOfDay _selectedTime;
+  String _selectedMealTiming = 'After Lunch';
+  late final List<String> _availableMembers;
+  late String _selectedMember;
+  bool _isSaving = false;
+
+  String _formatTimeOfDay(TimeOfDay t) {
+    final hour = t.hourOfPeriod == 0 ? 12 : t.hourOfPeriod;
+    final min = t.minute.toString().padLeft(2, '0');
+    final period = t.period == DayPeriod.am ? 'AM' : 'PM';
+    return '$hour:$min $period';
+  }
+
+  TimeOfDay _defaultTimeForSlotLabel(String label) {
+    final lower = label.toLowerCase();
+    if (lower.contains('afternoon')) return const TimeOfDay(hour: 13, minute: 0);
+    if (lower.contains('evening')) return const TimeOfDay(hour: 18, minute: 0);
+    if (lower.contains('before bed')) return const TimeOfDay(hour: 22, minute: 30);
+    if (lower.contains('night')) return const TimeOfDay(hour: 21, minute: 0);
+    return const TimeOfDay(hour: 8, minute: 0);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController();
+    _dosageCtrl = TextEditingController();
+    _stockCtrl = TextEditingController(text: '30');
+    _instructionsCtrl = TextEditingController(text: 'Take with water');
+    _selectedSlotLabel = _timeSlotOptions.first.label;
+    _selectedTime = _defaultTimeForSlotLabel(_selectedSlotLabel);
+
+    _availableMembers = FamilyService.uniqueMemberNames();
+    if (_availableMembers.isEmpty) {
+      final currentUserName = AuthService.currentUser.name.trim();
+      _availableMembers.add(
+        currentUserName.isNotEmpty ? currentUserName : 'Family Member',
+      );
+    }
+
+    _selectedMember = _availableMembers.first;
+    if (widget.selectedMemberFilter != 'All' &&
+        widget.selectedMemberFilter != 'All Family' &&
+        _availableMembers.any(
+          (m) =>
+              m.toLowerCase() == widget.selectedMemberFilter.trim().toLowerCase(),
+        )) {
+      _selectedMember = _availableMembers.firstWhere(
+        (m) =>
+            m.toLowerCase() == widget.selectedMemberFilter.trim().toLowerCase(),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _dosageCtrl.dispose();
+    _stockCtrl.dispose();
+    _instructionsCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dialogBg = isDark ? AppColors.darkCard : AppColors.lightCard;
+    final textColor = isDark ? AppColors.textLight : AppColors.textDark;
+    final subtextColor =
+        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+    final inputBg = isDark ? const Color(0xFF0F172A) : AppColors.lightCardSubtle;
+    final borderColor =
+        isDark ? AppColors.darkBorder : AppColors.lightBorder;
+
+    InputDecoration inputDecoration(String labelText) {
+      return InputDecoration(
+        labelText: labelText,
+        labelStyle: TextStyle(fontSize: 13, color: subtextColor),
+        filled: true,
+        fillColor: inputBg,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: borderColor),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: borderColor),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide:
+              const BorderSide(color: AppColors.secondaryTeal, width: 1.5),
+        ),
+      );
+    }
+
+    return AlertDialog(
+      backgroundColor: dialogBg,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: borderColor, width: 1.0),
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+      title: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: AppColors.secondaryTeal.withValues(alpha: 0.15),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.medication_rounded,
+              color: AppColors.secondaryTeal,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'add_prescription_title'.tr,
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+                color: textColor,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 4),
+              TextField(
+                controller: _nameCtrl,
+                style: TextStyle(color: textColor, fontSize: 14),
+                decoration: inputDecoration(
+                  '${'med_name'.tr} (e.g. Lisinopril)',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _dosageCtrl,
+                style: TextStyle(color: textColor, fontSize: 14),
+                decoration: inputDecoration(
+                  '${'dosage'.tr} (e.g. 10mg Tablet)',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _stockCtrl,
+                keyboardType: TextInputType.number,
+                style: TextStyle(color: textColor, fontSize: 14),
+                decoration: inputDecoration(
+                  'Pill Supply / Quantity (e.g. 30)',
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _timeSlotOptions.any((opt) => opt.label == _selectedSlotLabel)
+                    ? _selectedSlotLabel
+                    : _timeSlotOptions.first.label,
+                isExpanded: true,
+                dropdownColor: dialogBg,
+                style: TextStyle(color: textColor, fontSize: 14),
+                decoration: inputDecoration('Schedule Time Slot'),
+                items: _timeSlotOptions
+                    .map(
+                      (opt) => DropdownMenuItem(
+                        value: opt.label,
+                        child: Text(
+                          opt.label,
+                          style: TextStyle(color: textColor),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  setState(() {
+                    _selectedSlotLabel = val ?? _timeSlotOptions.first.label;
+                    _selectedTime = _defaultTimeForSlotLabel(_selectedSlotLabel);
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () async {
+                  final picked = await showTimePicker(
+                    context: context,
+                    initialTime: _selectedTime,
+                  );
+                  if (picked != null && mounted) {
+                    setState(() => _selectedTime = picked);
+                  }
+                },
+                child: InputDecorator(
+                  decoration: inputDecoration('Scheduled Clock Time'),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.access_time_rounded,
+                            size: 18,
+                            color: AppColors.secondaryTeal,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            _formatTimeOfDay(_selectedTime),
+                            style: TextStyle(
+                              color: textColor,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        'Change',
+                        style: TextStyle(
+                          color: AppColors.secondaryTeal,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _selectedMealTiming,
+                isExpanded: true,
+                dropdownColor: dialogBg,
+                style: TextStyle(color: textColor, fontSize: 14),
+                decoration: inputDecoration('Meal Timing (Before / After)'),
+                items: _mealTimingOptions
+                    .map(
+                      (m) => DropdownMenuItem(
+                        value: m,
+                        child: Text(
+                          m,
+                          style: TextStyle(color: textColor),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  setState(() {
+                    _selectedMealTiming = val ?? _mealTimingOptions.first;
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _availableMembers.contains(_selectedMember)
+                    ? _selectedMember
+                    : _availableMembers.first,
+                isExpanded: true,
+                dropdownColor: dialogBg,
+                style: TextStyle(color: textColor, fontSize: 14),
+                decoration: inputDecoration('Family Member'),
+                items: _availableMembers
+                    .map(
+                      (m) => DropdownMenuItem(
+                        value: m,
+                        child: Text(
+                          m,
+                          style: TextStyle(color: textColor),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) =>
+                    _selectedMember = val ?? _availableMembers.first,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _instructionsCtrl,
+                style: TextStyle(color: textColor, fontSize: 14),
+                decoration: inputDecoration(
+                  'Instructions (e.g. Take with water)',
+                ),
+              ),
+              const SizedBox(height: 4),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          style: TextButton.styleFrom(
+            foregroundColor: subtextColor,
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 10,
+            ),
+          ),
+          onPressed: () => Navigator.pop(context),
+          child: Text('cancel'.tr),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.secondaryTeal,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: 10,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          onPressed: _isSaving
+              ? null
+              : () async {
+                  if (_nameCtrl.text.trim().isNotEmpty) {
+                    setState(() => _isSaving = true);
+                    final messenger = ScaffoldMessenger.of(context);
+                    final nav = Navigator.of(context);
+                    final medName = _nameCtrl.text.trim();
+                    final medDosage = _dosageCtrl.text.trim().isEmpty
+                        ? '1 dose'
+                        : _dosageCtrl.text.trim();
+                    final stock = int.tryParse(_stockCtrl.text.trim()) ?? 30;
+                    final extraNote = _instructionsCtrl.text.trim();
+                    final instructions = extraNote.isNotEmpty
+                        ? '$_selectedMealTiming • $extraNote'
+                        : _selectedMealTiming;
+                    final resolvedTime = _formatTimeOfDay(_selectedTime);
+                    final resolvedSlot = MedicineService.normalizeSlot(
+                      _selectedSlotLabel,
+                      time: resolvedTime,
+                    );
+                    final matchedMember =
+                        FamilyService.getMemberByName(_selectedMember);
+                    final success = await MedicineService.addMedicine(
+                      MedicineModel(
+                        id: IdUtils.newUuid(),
+                        name: medName,
+                        dosage: medDosage,
+                        time: resolvedTime,
+                        slot: resolvedSlot,
+                        forWhom: _selectedMember,
+                        memberId: matchedMember?.id,
+                        instructions: instructions,
+                        remainingStock: stock,
+                        totalStock: stock,
+                        colorValue: matchedMember != null
+                            ? matchedMember.color.toARGB32()
+                            : 0xFF2563EB,
+                      ),
+                    );
+                    if (mounted) {
+                      if (success) {
+                        nav.pop(resolvedSlot);
+                        final msg = SyncQueueService.lastOperationQueuedOffline
+                            ? 'Saved on this device. Will upload when possible.'
+                            : 'Prescription added for $_selectedMember';
+                        messenger.showSnackBar(
+                          SnackBar(content: Text(msg)),
+                        );
+                      } else {
+                        setState(() => _isSaving = false);
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Could not save. Please try again.',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  }
+                },
+          child: _isSaving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : Text(
+                  'save_dose'.tr,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+        ),
+      ],
     );
   }
 }

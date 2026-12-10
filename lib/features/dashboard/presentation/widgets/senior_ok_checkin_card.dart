@@ -7,7 +7,7 @@ import 'package:familycare/services/language_service.dart';
 class SeniorOkCheckinCard extends StatefulWidget {
   final String seniorName;
 
-  const SeniorOkCheckinCard({super.key, this.seniorName = 'Grandma Rose'});
+  const SeniorOkCheckinCard({super.key, this.seniorName = 'Family Member'});
 
   @override
   State<SeniorOkCheckinCard> createState() => _SeniorOkCheckinCardState();
@@ -41,7 +41,7 @@ class _SeniorOkCheckinCardState extends State<SeniorOkCheckinCard> {
               size: 28,
             ),
             const SizedBox(width: 10),
-            Text('family_notified'.tr),
+            Expanded(child: Text('family_notified'.tr)),
           ],
         ),
         content: Text(

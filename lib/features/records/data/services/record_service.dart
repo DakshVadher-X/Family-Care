@@ -1,271 +1,375 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:familycare/core/config/supabase_config.dart';
-import 'package:familycare/core/constants/app_config.dart';
-import 'package:familycare/core/database/supabase_tables.dart';
-import 'package:familycare/models/health_record_model.dart';
-import 'package:familycare/services/auth_service.dart';
-import 'package:familycare/services/mock_data.dart';
+
+import 'package:familycare/core/constants/sync_tables.dart';
+import 'package:familycare/core/network/api_client.dart';
+import 'package:familycare/core/network/api_endpoints.dart';
+import 'package:familycare/core/utils/id_utils.dart';
+import 'package:familycare/features/auth/data/services/auth_service.dart';
+import 'package:familycare/features/family/data/services/family_service.dart';
+import 'package:familycare/features/records/data/models/health_record_model.dart';
 import 'package:familycare/services/sync_queue_service.dart';
 
 class RecordService {
   static String get _keyRecords {
     final uid = AuthService.currentUser.id;
-    return uid.isNotEmpty ? 'fc_records_v1_$uid' : 'fc_records_v1';
+    return uid.isNotEmpty ? 'fc_health_records_$uid' : 'fc_health_records_v1';
   }
 
   static String get _keySeeded {
     final uid = AuthService.currentUser.id;
-    return uid.isNotEmpty
-        ? 'fc_records_seeded_v1_$uid'
-        : 'fc_records_seeded_v1';
+    return uid.isNotEmpty ? 'fc_records_seeded_$uid' : 'fc_records_seeded_v1';
   }
 
   static final List<HealthRecordModel> _records = [];
   static final ValueNotifier<List<HealthRecordModel>> recordsNotifier =
-      ValueNotifier<List<HealthRecordModel>>(List.unmodifiable(_records));
+      ValueNotifier<List<HealthRecordModel>>([]);
 
-  static List<HealthRecordModel> get currentRecords =>
-      List.unmodifiable(_records);
+  static List<HealthRecordModel> get currentRecords => List.unmodifiable(_records);
 
   static Future<void> init() async {
-    final prefs = await SharedPreferences.getInstance();
-    final isSeeded = prefs.getBool(_keySeeded) ?? false;
-
-    if (!isSeeded) {
-      _records.clear();
-      if (AppConfig.kSeedDemoData) {
-        _records.addAll(MockDataStore.getInitialRecords());
-        await _persist();
-      }
-      await prefs.setBool(_keySeeded, true);
-    } else {
+    try {
+      final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_keyRecords);
-      _records.clear();
+
       if (jsonStr != null && jsonStr.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(jsonStr);
-          if (decoded is List) {
-            for (final item in decoded) {
-              if (item is Map<String, dynamic>) {
-                _records.add(HealthRecordModel.fromJson(item));
-              }
-            }
-          }
-        } catch (e) {
-          debugPrint('RecordService: parse error in stored records: $e');
-          if (AppConfig.kSeedDemoData) {
-            _records.addAll(MockDataStore.getInitialRecords());
-          }
-        }
-      } else if (AppConfig.kSeedDemoData) {
-        _records.addAll(MockDataStore.getInitialRecords());
-        await _persist();
+        final decoded = jsonDecode(jsonStr) as List;
+        _records
+          ..clear()
+          ..addAll(decoded.map((e) => HealthRecordModel.fromJson(Map<String, dynamic>.from(e as Map))));
+      } else {
+        _records.clear();
+        await prefs.setBool(_keySeeded, true);
       }
-    }
 
-    recordsNotifier.value = List.unmodifiable(_records);
+      recordsNotifier.value = List.from(_records);
 
-    // Pull from Supabase if online
-    if (SupabaseConfig.isConfigured && AuthService.currentUser.id.isNotEmpty) {
-      fetchRecords();
+      if (ApiClient.baseUrl.isNotEmpty && AuthService.currentUser.id.isNotEmpty) {
+        unawaited(fetchRecords());
+      }
+    } catch (e) {
+      debugPrint('RecordService init error: $e');
     }
   }
 
   static Future<void> _persist() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final jsonStr = jsonEncode(_records.map((r) => r.toJson()).toList());
-      await prefs.setString(_keyRecords, jsonStr);
+      await prefs.setString(
+        _keyRecords,
+        jsonEncode(_records.map((r) => r.toJson()).toList()),
+      );
     } catch (e) {
-      debugPrint('RecordService: persist error: $e');
+      debugPrint('RecordService persist error: $e');
     }
   }
 
-  /// Wipe all local records data
-  static Future<void> clearData() async {
+  static void resetMemory() {
     _records.clear();
-    recordsNotifier.value = List.unmodifiable(_records);
-    try {
-      final prefs = await SharedPreferences.getInstance();
+    recordsNotifier.value = [];
+  }
+
+  static Future<void> clearData({bool deleteStorage = true}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (deleteStorage) {
       await prefs.remove(_keyRecords);
       await prefs.remove(_keySeeded);
-    } catch (e) {
-      debugPrint('RecordService: clearData error: $e');
     }
+    resetMemory();
+  }
+
+  static String _mapCategoryFromBackend(String? type) {
+    switch ((type ?? '').trim().toUpperCase()) {
+      case 'PRESCRIPTION':
+        return 'Prescriptions';
+      case 'LAB_REPORT':
+        return 'Lab Reports';
+      case 'DISCHARGE':
+        return 'Discharge Summaries';
+      case 'VACCINATION':
+        return 'Vaccine Cards';
+      case 'INSURANCE':
+        return 'Insurance';
+      default:
+        return 'Other';
+    }
+  }
+
+  static String _mapCategoryToBackend(String category) {
+    switch (category.trim().toLowerCase()) {
+      case 'prescriptions':
+      case 'prescription':
+        return 'PRESCRIPTION';
+      case 'lab reports':
+      case 'lab_report':
+        return 'LAB_REPORT';
+      case 'discharge summaries':
+      case 'discharge':
+        return 'DISCHARGE';
+      case 'vaccine cards':
+      case 'vaccination':
+        return 'VACCINATION';
+      case 'insurance':
+        return 'INSURANCE';
+      default:
+        return 'OTHER';
+    }
+  }
+
+  static String _inferFileType(String? fileName) {
+    if (fileName == null || !fileName.contains('.')) return 'PDF';
+    final ext = fileName.split('.').last.toUpperCase();
+    return ext.isEmpty ? 'PDF' : ext;
+  }
+
+  static String _normalizeRecordDate(String? rawDate) {
+    if (rawDate != null && RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(rawDate.trim())) {
+      return rawDate.trim();
+    }
+    final parsed = rawDate != null ? DateTime.tryParse(rawDate) : null;
+    final dt = parsed ?? DateTime.now();
+    return '${dt.year.toString().padLeft(4, '0')}-'
+        '${dt.month.toString().padLeft(2, '0')}-'
+        '${dt.day.toString().padLeft(2, '0')}';
+  }
+
+  static HealthRecordModel _fromApiDto(Map<String, dynamic> dto, {HealthRecordModel? existing}) {
+    final id = dto['id']?.toString() ?? '';
+    final hasFile = dto['hasFile'] == true;
+    final fileName = dto['fileName']?.toString();
+    return HealthRecordModel(
+      id: id,
+      title: dto['title']?.toString() ?? existing?.title ?? 'Record',
+      category: _mapCategoryFromBackend(dto['type']?.toString()),
+      date: dto['recordDate']?.toString() ?? DateTime.now().toIso8601String().substring(0, 10),
+      fileSize: dto['fileSizeFormatted']?.toString() ?? existing?.fileSize ?? '--',
+      memberName: dto['memberName']?.toString() ?? 'Self / Family',
+      doctorNotes: dto['notes']?.toString() ?? dto['facility']?.toString() ?? '',
+      fileType: existing?.fileType ?? _inferFileType(fileName),
+      localPath: existing?.localPath,
+      storagePath: hasFile ? ApiEndpoints.recordFile(id) : existing?.storagePath,
+    );
+  }
+
+  static Map<String, dynamic> _toApiPayload(HealthRecordModel record) {
+    final member = FamilyService.getMemberByName(record.memberName);
+    return {
+      if (member != null && IdUtils.isServerId(member.id)) 'familyMemberId': member.id,
+      'title': record.title.trim(),
+      'type': _mapCategoryToBackend(record.category),
+      'recordDate': _normalizeRecordDate(record.date),
+      'notes': record.doctorNotes.trim(),
+    };
   }
 
   static Future<List<HealthRecordModel>> fetchRecords() async {
-    if (SupabaseConfig.isConfigured && AuthService.currentUser.id.isNotEmpty) {
-      try {
-        final List<dynamic> rows = await SupabaseConfig.client
-            .from(SupabaseTables.healthRecords)
-            .select();
+    try {
+      final userId = AuthService.currentUser.id;
+      final token = await AuthService.getSessionToken();
+      if (ApiClient.baseUrl.isNotEmpty && userId.isNotEmpty && token != null && token.isNotEmpty) {
+        final res = await ApiClient.requestDetailed(ApiEndpoints.records, token: token);
+        if (res.isSuccess && res.data is Map && res.data['items'] is List) {
+          final existingById = {for (final r in _records) r.id: r};
+          final serverItems = (res.data['items'] as List).map((raw) {
+            final map = Map<String, dynamic>.from(raw as Map);
+            final id = map['id']?.toString() ?? '';
+            return _fromApiDto(map, existing: existingById[id]);
+          }).toList();
 
-        if (rows.isNotEmpty) {
-          // Keep local cached paths if already downloaded
-          final Map<String, String?> existingLocalPaths = {
-            for (final r in _records)
-              if (r.localPath != null) r.id: r.localPath,
-          };
-
-          _records.clear();
-          for (final row in rows) {
-            if (row is Map<String, dynamic>) {
-              final id = row['id']?.toString() ?? '';
-              _records.add(
-                SupabaseTables.healthRecordFromRow(
-                  row,
-                  cachedLocalPath: existingLocalPaths[id],
-                ),
-              );
+          final serverIds = serverItems.map((r) => r.id).toSet();
+          final pendingLocalIds = SyncQueueService.pendingRecordIdsForTable(SyncTables.healthRecords);
+          for (final local in _records) {
+            if (!serverIds.contains(local.id) && pendingLocalIds.contains(local.id)) {
+              serverItems.add(local);
             }
           }
-          recordsNotifier.value = List.unmodifiable(_records);
+
+          _records
+            ..clear()
+            ..addAll(serverItems);
           await _persist();
-          return currentRecords;
+          recordsNotifier.value = List.from(_records);
         }
-      } catch (e) {
-        debugPrint('RecordService: fetchRecords error from Supabase: $e');
       }
+    } catch (e) {
+      debugPrint('RecordService: fetchRecords error (keeping local cache): $e');
     }
-    return currentRecords;
+    return List.from(_records);
   }
 
   static List<HealthRecordModel> getByCategory(String category) {
-    if (category == 'All' || category.isEmpty) return currentRecords;
-    return _records
-        .where((r) => r.category.toLowerCase() == category.toLowerCase())
-        .toList();
+    if (category == 'All') return List.from(_records);
+    final clean = category.trim().toLowerCase();
+    return _records.where((r) => r.category.trim().toLowerCase() == clean).toList();
   }
 
   static List<HealthRecordModel> getForMember(String memberName) {
-    if (memberName == 'All' || memberName.isEmpty) return currentRecords;
-    return _records
-        .where(
-          (r) => r.memberName.toLowerCase().contains(memberName.toLowerCase()),
-        )
-        .toList();
+    if (memberName == 'All Family') return List.from(_records);
+    final clean = memberName.trim().toLowerCase();
+    return _records.where((r) => r.memberName.trim().toLowerCase() == clean).toList();
   }
 
   static Future<bool> addRecord(HealthRecordModel record) async {
-    try {
-      final recordWithId = record.id.isEmpty
-          ? record.copyWith(id: IdUtils.newUuid())
-          : record;
+    final normalizedId = IdUtils.ensureId(record.id);
+    final recWithId = record.copyWith(id: normalizedId);
+    final payload = _toApiPayload(recWithId);
 
-      _records.insert(0, recordWithId);
-      recordsNotifier.value = List.unmodifiable(_records);
-      await _persist();
+    _records.insert(0, recWithId);
+    recordsNotifier.value = List.from(_records);
+    await _persist();
 
-      final userId = AuthService.currentUser.id;
-      if (userId.isNotEmpty) {
-        final row = SupabaseTables.healthRecordToRow(
-          recordWithId,
-          userId,
-          storagePath: recordWithId.storagePath,
+    final token = await AuthService.getSessionToken();
+    if (ApiClient.baseUrl.isNotEmpty && token != null && token.isNotEmpty) {
+      final hasLocalFile = recWithId.localPath != null && await File(recWithId.localPath!).exists();
+      final res = hasLocalFile
+          ? await ApiClient.uploadMultipart(
+              ApiEndpoints.records,
+              fields: payload.map((k, v) => MapEntry(k, v.toString())),
+              filePath: recWithId.localPath,
+              token: token,
+            )
+          : await ApiClient.requestDetailed(
+              ApiEndpoints.records,
+              method: 'POST',
+              body: payload,
+              token: token,
+            );
+
+      if (res.isSuccess && res.data is Map) {
+        final serverRec = _fromApiDto(
+          Map<String, dynamic>.from(res.data as Map),
+          existing: recWithId,
         );
-
-        if (SupabaseConfig.isConfigured) {
-          try {
-            await SupabaseConfig.client
-                .from(SupabaseTables.healthRecords)
-                .upsert(row, onConflict: 'id');
-            return true;
-          } catch (e) {
-            debugPrint('RecordService: addRecord remote sync error: $e');
-          }
+        final idx = _records.indexWhere((r) => r.id == normalizedId);
+        if (idx != -1) {
+          _records[idx] = serverRec;
+        } else {
+          _records.insert(0, serverRec);
         }
-
-        await SyncQueueService.enqueue(
-          table: SupabaseTables.healthRecords,
-          action: 'upsert',
-          payload: row,
-          recordId: recordWithId.id,
-        );
+        recordsNotifier.value = List.from(_records);
+        await _persist();
+        SyncQueueService.lastOperationQueuedOffline = false;
+        return true;
       }
-      return true;
-    } catch (e) {
-      debugPrint('RecordService: addRecord error: $e');
-      return false;
+      if (!res.isNetworkError) {
+        _records.removeWhere((r) => r.id == normalizedId);
+        recordsNotifier.value = List.from(_records);
+        await _persist();
+        return false;
+      }
     }
+
+    await SyncQueueService.enqueue(
+      table: SyncTables.healthRecords,
+      action: 'upsert',
+      recordId: normalizedId,
+      payload: {
+        ...payload,
+        if (recWithId.localPath != null) 'localPath': recWithId.localPath,
+      },
+    );
+    return true;
   }
 
   static Future<bool> updateRecord(HealthRecordModel record) async {
-    final index = _records.indexWhere((r) => r.id == record.id);
-    if (index != -1) {
-      _records[index] = record;
-      recordsNotifier.value = List.unmodifiable(_records);
-      await _persist();
+    final idx = _records.indexWhere((r) => r.id == record.id);
+    if (idx == -1) return false;
+    final payload = _toApiPayload(record);
 
-      final userId = AuthService.currentUser.id;
-      if (SupabaseConfig.isConfigured && userId.isNotEmpty) {
-        final row = SupabaseTables.healthRecordToRow(
-          record,
-          userId,
-          storagePath: record.storagePath,
+    _records[idx] = record;
+    recordsNotifier.value = List.from(_records);
+    await _persist();
+
+    final token = await AuthService.getSessionToken();
+    if (ApiClient.baseUrl.isNotEmpty && token != null && token.isNotEmpty && IdUtils.isServerId(record.id)) {
+      final res = await ApiClient.requestDetailed(
+        ApiEndpoints.recordById(record.id),
+        method: 'PUT',
+        body: payload,
+        token: token,
+      );
+      if (res.isSuccess && res.data is Map) {
+        _records[idx] = _fromApiDto(
+          Map<String, dynamic>.from(res.data as Map),
+          existing: record,
         );
-        SupabaseConfig.client
-            .from(SupabaseTables.healthRecords)
-            .upsert(row, onConflict: 'id')
-            .catchError((e) {
-              debugPrint('RecordService: updateRecord remote error: $e');
-            });
+        recordsNotifier.value = List.from(_records);
+        await _persist();
+        SyncQueueService.lastOperationQueuedOffline = false;
+        return true;
       }
-      return true;
+      if (!res.isNetworkError) return false;
     }
-    return false;
+
+    await SyncQueueService.enqueue(
+      table: SyncTables.healthRecords,
+      action: 'upsert',
+      recordId: record.id,
+      payload: payload,
+    );
+    return true;
   }
 
   static Future<bool> deleteRecord(String recordId) async {
-    final index = _records.indexWhere((r) => r.id == recordId);
-    if (index != -1) {
-      final removed = _records.removeAt(index);
-      recordsNotifier.value = List.unmodifiable(_records);
-      await _persist();
+    final idx = _records.indexWhere((r) => r.id == recordId);
+    if (idx == -1) return false;
+    final removed = _records.removeAt(idx);
+    recordsNotifier.value = List.from(_records);
+    await _persist();
 
-      if (SupabaseConfig.isConfigured &&
-          AuthService.currentUser.id.isNotEmpty) {
-        try {
-          await SupabaseConfig.client
-              .from(SupabaseTables.healthRecords)
-              .delete()
-              .eq('id', recordId);
-
-          // Delete from storage if storagePath exists
-          if (removed.storagePath != null && removed.storagePath!.isNotEmpty) {
-            await SupabaseConfig.client.storage
-                .from(SupabaseTables.storageBucketHealthVault)
-                .remove([removed.storagePath!]);
-          }
-        } catch (e) {
-          debugPrint('RecordService: deleteRecord remote error: $e');
-          await SyncQueueService.enqueue(
-            table: SupabaseTables.healthRecords,
-            action: 'delete',
-            payload: {'id': recordId},
-            recordId: recordId,
-          );
-        }
-      }
-      return true;
+    if (removed.localPath != null) {
+      try {
+        final f = File(removed.localPath!);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
     }
-    return false;
+
+    final token = await AuthService.getSessionToken();
+    if (ApiClient.baseUrl.isNotEmpty && token != null && token.isNotEmpty && IdUtils.isServerId(recordId)) {
+      final res = await ApiClient.requestDetailed(
+        ApiEndpoints.recordById(recordId),
+        method: 'DELETE',
+        token: token,
+      );
+      if (res.isNetworkError) {
+        await SyncQueueService.enqueue(
+          table: SyncTables.healthRecords,
+          action: 'delete',
+          recordId: recordId,
+          payload: {'id': recordId},
+        );
+      } else {
+        SyncQueueService.lastOperationQueuedOffline = false;
+      }
+    } else if (IdUtils.isServerId(recordId)) {
+      await SyncQueueService.enqueue(
+        table: SyncTables.healthRecords,
+        action: 'delete',
+        recordId: recordId,
+        payload: {'id': recordId},
+      );
+    }
+    return true;
   }
 
-  /// Format raw file byte length into human-readable representation
   static String formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    if (bytes <= 0) return '0 B';
+    const suffixes = ['B', 'KB', 'MB', 'GB'];
+    var size = bytes.toDouble();
+    var idx = 0;
+    while (size >= 1024 && idx < suffixes.length - 1) {
+      size /= 1024;
+      idx++;
+    }
+    return '${size.toStringAsFixed(idx == 0 ? 0 : 1)} ${suffixes[idx]}';
   }
 
-  /// Save a real document into app private storage and securely upload to Supabase health_vault
   static Future<HealthRecordModel> saveRealFileRecord({
     required String title,
     required String category,
@@ -274,160 +378,85 @@ class RecordService {
     String? customFileType,
   }) async {
     final originalFile = File(sourceFilePath);
-    final ext = sourceFilePath.contains('.')
-        ? sourceFilePath.split('.').last.toUpperCase()
-        : 'DOC';
-    final bytes = await originalFile.length();
-    final fileSize = formatBytes(bytes);
-
-    final appDocDir = await getApplicationDocumentsDirectory();
-    final recordsDir = Directory('${appDocDir.path}/medical_records');
-    if (!await recordsDir.exists()) {
-      await recordsDir.create(recursive: true);
+    final exists = await originalFile.exists();
+    final sizeBytes = exists ? await originalFile.length() : 0;
+    final ext = sourceFilePath.contains('.') ? sourceFilePath.split('.').last.toUpperCase() : 'PDF';
+    final docsDir = await getApplicationDocumentsDirectory();
+    final vaultDir = Directory('${docsDir.path}/health_vault');
+    if (!await vaultDir.exists()) {
+      await vaultDir.create(recursive: true);
     }
 
     final recordId = IdUtils.newUuid();
-    final originalName = originalFile.uri.pathSegments.isNotEmpty
-        ? originalFile.uri.pathSegments.last
-        : 'file';
-    final destinationFile = File(
-      '${recordsDir.path}/rec_${DateTime.now().millisecondsSinceEpoch}_$originalName',
-    );
-    await originalFile.copy(destinationFile.path);
-
-    String? remoteStoragePath;
-    final userId = AuthService.currentUser.id;
-
-    // Upload to private Supabase health_vault storage bucket
-    if (SupabaseConfig.isConfigured && userId.isNotEmpty) {
-      try {
-        remoteStoragePath = '$userId/${recordId}_$originalName';
-        await SupabaseConfig.client.storage
-            .from(SupabaseTables.storageBucketHealthVault)
-            .upload(remoteStoragePath, destinationFile);
-      } catch (e) {
-        debugPrint('RecordService: storage upload note: $e');
-      }
+    final targetPath = '${vaultDir.path}/${recordId}_${sourceFilePath.split(Platform.pathSeparator).last}';
+    if (exists) {
+      await originalFile.copy(targetPath);
     }
 
+    final now = DateTime.now();
     final record = HealthRecordModel(
       id: recordId,
       title: title,
       category: category,
-      date: 'Today, Just Now',
-      fileSize: fileSize,
+      date: '${now.year.toString().padLeft(4, '0')}-'
+          '${now.month.toString().padLeft(2, '0')}-'
+          '${now.day.toString().padLeft(2, '0')}',
+      fileSize: formatBytes(sizeBytes),
       memberName: memberName,
-      doctorNotes: 'Stored privately in FamilyCare Vault.',
+      doctorNotes: '',
       fileType: customFileType ?? ext,
-      localPath: destinationFile.path,
-      storagePath: remoteStoragePath,
+      localPath: exists ? targetPath : null,
     );
 
-    await addRecord(record);
-    return record;
+    final savedOk = await addRecord(record);
+    if (!savedOk) return record;
+    return _records.firstWhere(
+      (r) =>
+          r.id == record.id ||
+          (record.localPath != null && r.localPath == record.localPath) ||
+          (r.title == record.title && r.memberName == record.memberName),
+      orElse: () => _records.isNotEmpty && _records.first.title == record.title
+          ? _records.first
+          : record,
+    );
   }
 
-  /// Open real file with OpenFilex, downloading from health_vault storage bucket if needed
-  static Future<void> openRecord(
-    BuildContext context,
-    HealthRecordModel record,
-  ) async {
-    String? effectivePath = record.localPath;
+  static Future<void> openRecord(BuildContext context, HealthRecordModel record) async {
+    final messenger = ScaffoldMessenger.of(context);
+    var filePath = record.localPath;
 
-    // If file is not present locally, but remote storagePath exists, download from Supabase Storage
-    if ((effectivePath == null || !await File(effectivePath).exists()) &&
-        record.storagePath != null &&
-        record.storagePath!.isNotEmpty &&
-        SupabaseConfig.isConfigured) {
-      try {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Downloading document from private vault...'),
-              duration: Duration(seconds: 2),
-            ),
-          );
+    if ((filePath == null || !await File(filePath).exists()) && IdUtils.isServerId(record.id)) {
+      final bytes = await ApiClient.downloadBytes(ApiEndpoints.recordFile(record.id));
+      if (bytes != null && bytes.isNotEmpty) {
+        final docsDir = await getApplicationDocumentsDirectory();
+        final vaultDir = Directory('${docsDir.path}/health_vault');
+        if (!await vaultDir.exists()) {
+          await vaultDir.create(recursive: true);
         }
+        final ext = record.fileType.toLowerCase();
+        filePath = '${vaultDir.path}/record_${record.id}.$ext';
+        await File(filePath).writeAsBytes(bytes);
 
-        final appDocDir = await getApplicationDocumentsDirectory();
-        final recordsDir = Directory('${appDocDir.path}/medical_records');
-        if (!await recordsDir.exists()) {
-          await recordsDir.create(recursive: true);
-        }
-
-        final fileName = record.storagePath!.split('/').last;
-        final targetFile = File('${recordsDir.path}/$fileName');
-
-        final Uint8List fileBytes = await SupabaseConfig.client.storage
-            .from(SupabaseTables.storageBucketHealthVault)
-            .download(record.storagePath!);
-
-        await targetFile.writeAsBytes(fileBytes);
-        effectivePath = targetFile.path;
-
-        // Update local path in model
-        final updatedRecord = record.copyWith(localPath: effectivePath);
         final idx = _records.indexWhere((r) => r.id == record.id);
         if (idx != -1) {
-          _records[idx] = updatedRecord;
-          recordsNotifier.value = List.unmodifiable(_records);
-          _persist();
+          _records[idx] = _records[idx].copyWith(localPath: filePath);
+          recordsNotifier.value = List.from(_records);
+          await _persist();
         }
-      } catch (e) {
-        debugPrint('RecordService: download from vault failed: $e');
       }
     }
 
-    if (effectivePath == null || effectivePath.isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'File not available on this device (demo or unlinked record).',
-            ),
-            backgroundColor: Colors.orange,
-          ),
-        );
-      }
+    if (filePath != null && await File(filePath).exists()) {
+      await OpenFilex.open(filePath);
       return;
     }
 
-    final file = File(effectivePath);
-    if (!await file.exists()) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('File not found in local device storage.'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
-      return;
-    }
-
-    try {
-      final result = await OpenFilex.open(effectivePath);
-      if (result.type != ResultType.done && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not open file: ${result.message}'),
-            backgroundColor: Colors.orange,
-          ),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to open file: $e'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-      }
-    }
+    if (!context.mounted) return;
+    messenger.showSnackBar(
+      SnackBar(content: Text('No attached file available for "${record.title}".')),
+    );
   }
 
-  /// Deprecated simulator wrapper - use [saveRealFileRecord]
   @Deprecated('Use saveRealFileRecord instead')
   static Future<HealthRecordModel> simulateUpload({
     required String title,
@@ -440,13 +469,12 @@ class RecordService {
       id: IdUtils.newUuid(),
       title: title,
       category: category,
-      date: 'Today, Just Now',
+      date: DateTime.now().toIso8601String().substring(0, 10),
       fileSize: fileSize,
       memberName: memberName,
-      doctorNotes: 'Stored privately in FamilyCare Vault.',
+      doctorNotes: '',
       fileType: fileType,
     );
-
     await addRecord(record);
     return record;
   }

@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:familycare/core/constants/app_colors.dart';
 import 'package:familycare/core/utils/device_utils.dart';
 import 'package:familycare/services/vitals_service.dart';
@@ -6,6 +9,8 @@ import 'package:familycare/services/family_service.dart';
 import 'package:familycare/services/medicine_service.dart';
 import 'package:familycare/models/family_member_model.dart';
 import 'package:familycare/widgets/status_chip.dart';
+import 'package:familycare/services/sync_queue_service.dart';
+import 'package:familycare/features/vitals/data/services/bluetooth_band_service.dart';
 
 class VitalsTab extends StatefulWidget {
   final String? initialMemberFilter;
@@ -24,12 +29,22 @@ class _VitalsTabState extends State<VitalsTab> {
   @override
   void initState() {
     super.initState();
-    _selectedMember = widget.initialMemberFilter ?? 'Grandma Rose';
+    final members = FamilyService.currentMembers;
+    _selectedMember = widget.initialMemberFilter ??
+        (members.isNotEmpty ? members.first.name : '');
   }
 
   void _exportDoctorSummary() {
     DeviceUtils.hapticSuccess();
     final members = FamilyService.currentMembers;
+    if (members.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No family members available to export summary.'),
+        ),
+      );
+      return;
+    }
     final currentMember = members.firstWhere(
       (m) => m.name.toLowerCase().contains(_selectedMember.toLowerCase()),
       orElse: () => members.first,
@@ -51,7 +66,7 @@ class _VitalsTabState extends State<VitalsTab> {
     DeviceUtils.shareSummary(context, report);
   }
 
-  void _showLogVitalDialog() {
+  void _showLogVitalDialog() async {
     final sysCtrl = TextEditingController(text: '120');
     final diaCtrl = TextEditingController(text: '80');
     final glucCtrl = TextEditingController(text: '95');
@@ -59,12 +74,13 @@ class _VitalsTabState extends State<VitalsTab> {
     final spo2Ctrl = TextEditingController(text: '98');
     final weightCtrl = TextEditingController(text: '65.0');
     final notesCtrl = TextEditingController();
-    String contextType = 'Fasting';
-    String activeMetricMode =
-        'All'; // 'All', 'BP', 'Glucose', 'Heart Rate', 'SpO2', 'Weight'
+    try {
+      String contextType = 'Fasting';
+      String activeMetricMode =
+          'All'; // 'All', 'BP', 'Glucose', 'Heart Rate', 'SpO2', 'Weight'
 
-    showDialog(
-      context: context,
+      await showDialog(
+        context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           String referenceGuide = '';
@@ -159,10 +175,11 @@ class _VitalsTabState extends State<VitalsTab> {
                                   alpha: 0.2,
                                 ),
                                 onSelected: (val) {
-                                  if (val)
+                                  if (val) {
                                     setDialogState(
                                       () => activeMetricMode = mode,
                                     );
+                                  }
                                 },
                               ),
                             );
@@ -366,10 +383,13 @@ class _VitalsTabState extends State<VitalsTab> {
                     notes: notesCtrl.text,
                   );
                   Navigator.pop(ctx);
+                  final msg = SyncQueueService.lastOperationQueuedOffline
+                      ? 'Saved on this device. Will upload when possible.'
+                      : 'Health metrics logged and analyzed!';
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
+                    SnackBar(
                       backgroundColor: AppColors.success,
-                      content: Text('Health metrics logged and analyzed!'),
+                      content: Text(msg),
                     ),
                   );
                 },
@@ -380,44 +400,21 @@ class _VitalsTabState extends State<VitalsTab> {
         },
       ),
     );
+    } finally {
+      sysCtrl.dispose();
+      diaCtrl.dispose();
+      glucCtrl.dispose();
+      hrCtrl.dispose();
+      spo2Ctrl.dispose();
+      weightCtrl.dispose();
+      notesCtrl.dispose();
+    }
   }
 
   void _showPairTrackerBandModal(FamilyMemberModel member) {
     DeviceUtils.hapticLight();
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardBg = isDark ? AppColors.darkCard : AppColors.lightCard;
-    final textColor = isDark ? Colors.white : AppColors.textPrimaryLight;
-    final subtextColor = isDark
-        ? AppColors.textMutedDark
-        : AppColors.textMutedLight;
-
-    final availableBands = [
-      {
-        'name': 'Fitbit Charge 6 (Senior Auto-Sync)',
-        'type': 'Bluetooth LE',
-        'icon': Icons.watch_rounded,
-      },
-      {
-        'name': 'Apple Watch Series 9',
-        'type': 'Apple HealthKit',
-        'icon': Icons.watch_later_rounded,
-      },
-      {
-        'name': 'Samsung Galaxy Fit 3',
-        'type': 'Samsung Health',
-        'icon': Icons.watch_rounded,
-      },
-      {
-        'name': 'Garmin Vivosmart 5',
-        'type': 'Garmin Connect',
-        'icon': Icons.watch_rounded,
-      },
-      {
-        'name': 'Oura Ring Gen 3',
-        'type': 'Bluetooth Smart Ring',
-        'icon': Icons.radio_button_checked_rounded,
-      },
-    ];
 
     showModalBottomSheet(
       context: context,
@@ -426,155 +423,7 @@ class _VitalsTabState extends State<VitalsTab> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: isDark ? Colors.white24 : AppColors.lightBorder,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryBlue.withValues(alpha: 0.15),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.bluetooth_searching_rounded,
-                        color: AppColors.primaryBlue,
-                        size: 22,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Pair Smart Tracker Band',
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.bold,
-                              color: textColor,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Connecting device for ${member.name}',
-                            style: TextStyle(fontSize: 12, color: subtextColor),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Available Bluetooth Devices',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: subtextColor,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                ...availableBands.map((band) {
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? const Color(0xFF1F2E27)
-                          : AppColors.lightBg,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: isDark ? Colors.white10 : AppColors.lightBorder,
-                      ),
-                    ),
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 2,
-                      ),
-                      leading: Icon(
-                        band['icon'] as IconData,
-                        color: AppColors.secondaryTeal,
-                        size: 24,
-                      ),
-                      title: Text(
-                        band['name'] as String,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: textColor,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        band['type'] as String,
-                        style: TextStyle(fontSize: 12, color: subtextColor),
-                      ),
-                      trailing: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primaryBlue,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 6,
-                          ),
-                          minimumSize: const Size(60, 32),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          DeviceUtils.hapticSuccess();
-                          FamilyService.toggleTrackerBand(
-                            member.id,
-                            true,
-                            model: band['name'] as String,
-                          );
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              backgroundColor: AppColors.success,
-                              content: Text(
-                                'Connected ${band['name']} for ${member.name}! Live telemetry enabled.',
-                              ),
-                            ),
-                          );
-                        },
-                        child: const Text(
-                          'Pair',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-        );
-      },
+      builder: (ctx) => _PairTrackerBandSheet(member: member),
     );
   }
 
@@ -590,14 +439,55 @@ class _VitalsTabState extends State<VitalsTab> {
     return ValueListenableBuilder<List<FamilyMemberModel>>(
       valueListenable: FamilyService.membersNotifier,
       builder: (context, members, _) {
-        final FamilyMemberModel? currentMember = members.isEmpty
-            ? null
-            : members.firstWhere(
-                (m) => m.name.toLowerCase() == _selectedMember.toLowerCase(),
-                orElse: () => members.first,
-              );
+        if (members.isEmpty) {
+          return Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.people_outline_rounded,
+                      size: 64,
+                      color: subtextColor,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'No Family Members Found',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: textColor,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Add family members in the Family tab to start tracking vitals and health telemetry.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 14, color: subtextColor),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        if (_selectedMember.isEmpty ||
+            (_selectedMember != 'All Family' &&
+                !members.any((m) =>
+                    m.name.toLowerCase() == _selectedMember.toLowerCase()))) {
+          _selectedMember = members.first.name;
+        }
+
+        final FamilyMemberModel currentMember = members.firstWhere(
+          (m) => m.name.toLowerCase() == _selectedMember.toLowerCase(),
+          orElse: () => members.first,
+        );
         final isAllFamily = _selectedMember == 'All Family';
-        final hasBand = currentMember != null && currentMember.hasTrackerBand;
+        final hasBand = currentMember.hasTrackerBand;
         final vitalsList = VitalsService.getByMember(_selectedMember);
         final averages = VitalsService.calculate30DayAverages(_selectedMember);
 
@@ -828,209 +718,306 @@ class _VitalsTabState extends State<VitalsTab> {
               // ==========================================
               // DUAL MODE BRANCH: Band Connected (Wearable Telemetry Hub)
               // ==========================================
-              if (!isAllFamily && currentMember != null && hasBand) ...[
-                // 1. Wearable Connection Hero Status Card
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    gradient: AppColors.heroCardGradient,
-                    borderRadius: BorderRadius.circular(22),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.primaryBlue.withValues(alpha: 0.2),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.watch_rounded,
-                                  color: Colors.white,
-                                  size: 22,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+              if (!isAllFamily && hasBand) ...[
+                ValueListenableBuilder<Map<String, BleTelemetryData>>(
+                  valueListenable: BluetoothBandService.memberTelemetryNotifier,
+                  builder: (context, telemetryMap, _) {
+                    return ValueListenableBuilder<Map<String, String>>(
+                      valueListenable:
+                          BluetoothBandService.memberStatusNotifier,
+                      builder: (context, statusMap, _) {
+                        final liveTelemetry = telemetryMap[currentMember.id];
+                        final bleStatus =
+                            statusMap[currentMember.id] ?? 'disconnected';
+                        final isConnected = bleStatus == 'connected';
+
+                        bool isStale = false;
+                        if (liveTelemetry != null) {
+                          if (DateTime.now().difference(liveTelemetry.lastUpdated) >
+                              const Duration(hours: 6)) {
+                            isStale = true;
+                          }
+                        } else if (currentMember.lastSyncTime.contains('day') ||
+                            currentMember.lastSyncTime.contains('days')) {
+                          isStale = true;
+                        } else {
+                          final match = RegExp(r'(\d+)\s*h(?:ours)?\s*ago')
+                              .firstMatch(currentMember.lastSyncTime);
+                          if (match != null) {
+                            final hours = int.tryParse(match.group(1) ?? '0') ?? 0;
+                            if (hours >= 6) isStale = true;
+                          }
+                        }
+
+                        final batteryVal = liveTelemetry?.batteryLevel ??
+                            currentMember.batteryLevel;
+                        final batteryStr =
+                            batteryVal > 0 ? '$batteryVal% Battery' : '—';
+
+                        String statusLabel = 'NOT CONNECTED';
+                        Color statusColor = Colors.grey;
+                        if (isConnected) {
+                          statusLabel =
+                              isStale ? 'CONNECTED (STALE)' : 'CONNECTED';
+                          statusColor = isStale
+                              ? AppColors.warning
+                              : AppColors.secondaryTeal;
+                        } else if (bleStatus == 'connecting') {
+                          statusLabel = 'CONNECTING';
+                          statusColor = AppColors.warning;
+                        } else if (bleStatus == 'bluetoothOff') {
+                          statusLabel = 'BT OFF';
+                          statusColor = AppColors.danger;
+                        }
+
+                        return Column(
+                          children: [
+                            // 1. Wearable Connection Hero Status Card
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                gradient: AppColors.heroCardGradient,
+                                borderRadius: BorderRadius.circular(22),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: AppColors.primaryBlue
+                                        .withValues(alpha: 0.2),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Text(
-                                        currentMember.trackerBandModel ??
-                                            'Smart Tracker Band',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                          color: Colors.white,
+                                      Expanded(
+                                        child: Row(
+                                          children: [
+                                            const Icon(
+                                              Icons.watch_rounded,
+                                              color: Colors.white,
+                                              size: 22,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    currentMember
+                                                            .trackerBandModel ??
+                                                        liveTelemetry
+                                                            ?.deviceName ??
+                                                        'Smart Tracker Band',
+                                                    style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      fontSize: 14,
+                                                      color: Colors.white,
+                                                    ),
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                  Text(
+                                                    'Synced ${currentMember.lastSyncTime} • 🔋 $batteryStr${isStale ? " • ⚠️ Stale" : ""}',
+                                                    style: const TextStyle(
+                                                      fontSize: 12,
+                                                      color: Colors.white70,
+                                                    ),
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        overflow: TextOverflow.ellipsis,
                                       ),
-                                      Text(
-                                        'Synced ${currentMember.lastSyncTime} • 🔋 ${currentMember.batteryLevel}% Battery',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.white70,
-                                        ),
-                                        overflow: TextOverflow.ellipsis,
+                                      const SizedBox(width: 4),
+                                      StatusChip(
+                                        label: statusLabel,
+                                        color: statusColor,
+                                        fontSize: 11,
                                       ),
                                     ],
                                   ),
+                                  const SizedBox(height: 14),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: ElevatedButton.icon(
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.white,
+                                            foregroundColor:
+                                                AppColors.primaryBlue,
+                                            elevation: 0,
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 8,
+                                            ),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                          ),
+                                          onPressed: () {
+                                            DeviceUtils.hapticLight();
+                                            final success =
+                                                FamilyService.resyncTrackerBand(
+                                              currentMember.id,
+                                            );
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              SnackBar(
+                                                backgroundColor: success
+                                                    ? AppColors.success
+                                                    : AppColors.danger,
+                                                content: Text(
+                                                  success
+                                                      ? 'Re-synced telemetry from ${currentMember.trackerBandModel ?? "band"}!'
+                                                      : "Could not reach band. Make sure it's nearby and turned on.",
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                          icon: const Icon(Icons.sync_rounded,
+                                              size: 16),
+                                          label: const Text(
+                                            'Re-Sync Band',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: Colors.white70,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 8,
+                                          ),
+                                        ),
+                                        onPressed: () {
+                                          DeviceUtils.hapticLight();
+                                          FamilyService.toggleTrackerBand(
+                                            currentMember.id,
+                                            false,
+                                          );
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Unpaired tracker band for ${currentMember.name}. Switched to Daily Wellness mode.',
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                        child: const Text(
+                                          'Unpair Band',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.white70,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+
+                            // 2. 4 Wearable Telemetry Metric Cards
+                            GridView.count(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              crossAxisCount: 2,
+                              crossAxisSpacing: 8,
+                              mainAxisSpacing: 8,
+                              childAspectRatio: 1.35,
+                              children: [
+                                _buildWearableMetricCard(
+                                  title: 'Steps Today',
+                                  value: '${currentMember.stepsToday}',
+                                  unit: '/ ${currentMember.stepGoal}',
+                                  status: 'Goal Active',
+                                  icon: Icons.directions_walk_rounded,
+                                  color: AppColors.secondaryTeal,
+                                  cardBg: cardBg,
+                                  textColor: textColor,
+                                  subtextColor: subtextColor,
+                                  isDark: isDark,
+                                ),
+                                _buildWearableMetricCard(
+                                  title: 'Sleep Duration',
+                                  value: currentMember.sleepHours,
+                                  unit: 'Score 86',
+                                  status: 'Deep',
+                                  icon: Icons.bedtime_rounded,
+                                  color: const Color(0xFF6366F1),
+                                  cardBg: cardBg,
+                                  textColor: textColor,
+                                  subtextColor: subtextColor,
+                                  isDark: isDark,
+                                ),
+                                _buildWearableMetricCard(
+                                  title: 'Resting Heart Rate',
+                                  value: liveTelemetry?.heartRate != null
+                                      ? '${liveTelemetry!.heartRate}'
+                                      : (isConnected
+                                          ? 'Measuring...'
+                                          : 'No data yet'),
+                                  unit: liveTelemetry?.heartRate != null
+                                      ? 'bpm (Band - Est)'
+                                      : '',
+                                  status: liveTelemetry?.heartRate != null
+                                      ? 'Live Band'
+                                      : (isConnected
+                                          ? 'Measuring...'
+                                          : 'Not connected'),
+                                  icon: Icons.favorite_rounded,
+                                  color: const Color(0xFFEF4444),
+                                  cardBg: cardBg,
+                                  textColor: textColor,
+                                  subtextColor: subtextColor,
+                                  isDark: isDark,
+                                ),
+                                _buildWearableMetricCard(
+                                  title: 'Blood Oxygen (SpO2)',
+                                  value: liveTelemetry?.spo2 != null
+                                      ? '${liveTelemetry!.spo2}%'
+                                      : (isConnected
+                                          ? 'Measuring...'
+                                          : 'No data yet'),
+                                  unit: liveTelemetry?.spo2 != null
+                                      ? 'Level (Band - Est)'
+                                      : '',
+                                  status: liveTelemetry?.spo2 != null
+                                      ? 'Live Band'
+                                      : (isConnected
+                                          ? 'Measuring...'
+                                          : 'Not connected'),
+                                  icon: Icons.air_rounded,
+                                  color: AppColors.primaryBlue,
+                                  cardBg: cardBg,
+                                  textColor: textColor,
+                                  subtextColor: subtextColor,
+                                  isDark: isDark,
                                 ),
                               ],
                             ),
-                          ),
-                          const SizedBox(width: 4),
-                          const StatusChip(
-                            label: 'BLUETOOTH',
-                            color: AppColors.secondaryTeal,
-                            fontSize: 12,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.white,
-                                foregroundColor: AppColors.primaryBlue,
-                                elevation: 0,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                              onPressed: () {
-                                DeviceUtils.hapticLight();
-                                FamilyService.resyncTrackerBand(
-                                  currentMember.id,
-                                );
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    backgroundColor: AppColors.success,
-                                    content: Text(
-                                      'Re-synced telemetry from ${currentMember.trackerBandModel}!',
-                                    ),
-                                  ),
-                                );
-                              },
-                              icon: const Icon(Icons.sync_rounded, size: 16),
-                              label: const Text(
-                                'Re-Sync Band',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.white70,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                            ),
-                            onPressed: () {
-                              DeviceUtils.hapticLight();
-                              FamilyService.toggleTrackerBand(
-                                currentMember.id,
-                                false,
-                              );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Unpaired tracker band for ${currentMember.name}. Switched to Daily Wellness mode.',
-                                  ),
-                                ),
-                              );
-                            },
-                            child: const Text(
-                              'Unpair Band',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.white70,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // 2. 4 Wearable Telemetry Metric Cards
-                GridView.count(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  crossAxisCount: 2,
-                  crossAxisSpacing: 8,
-                  mainAxisSpacing: 8,
-                  childAspectRatio: 1.35,
-                  children: [
-                    _buildWearableMetricCard(
-                      title: 'Steps Today',
-                      value: '${currentMember.stepsToday}',
-                      unit: '/ ${currentMember.stepGoal}',
-                      status: 'Goal Active',
-                      icon: Icons.directions_walk_rounded,
-                      color: AppColors.secondaryTeal,
-                      cardBg: cardBg,
-                      textColor: textColor,
-                      subtextColor: subtextColor,
-                      isDark: isDark,
-                    ),
-                    _buildWearableMetricCard(
-                      title: 'Sleep Duration',
-                      value: currentMember.sleepHours,
-                      unit: 'Score 86',
-                      status: 'Deep',
-                      icon: Icons.bedtime_rounded,
-                      color: const Color(0xFF6366F1),
-                      cardBg: cardBg,
-                      textColor: textColor,
-                      subtextColor: subtextColor,
-                      isDark: isDark,
-                    ),
-                    _buildWearableMetricCard(
-                      title: 'Resting Heart Rate',
-                      value: '72',
-                      unit: 'bpm',
-                      status: 'Optimal',
-                      icon: Icons.favorite_rounded,
-                      color: const Color(0xFFEF4444),
-                      cardBg: cardBg,
-                      textColor: textColor,
-                      subtextColor: subtextColor,
-                      isDark: isDark,
-                    ),
-                    _buildWearableMetricCard(
-                      title: 'Blood Oxygen (SpO2)',
-                      value: '98%',
-                      unit: 'Level',
-                      status: 'Healthy',
-                      icon: Icons.air_rounded,
-                      color: AppColors.primaryBlue,
-                      cardBg: cardBg,
-                      textColor: textColor,
-                      subtextColor: subtextColor,
-                      isDark: isDark,
-                    ),
-                  ],
+                          ],
+                        );
+                      },
+                    );
+                  },
                 ),
                 const SizedBox(height: 16),
               ],
@@ -1038,7 +1025,7 @@ class _VitalsTabState extends State<VitalsTab> {
               // ==========================================
               // DUAL MODE BRANCH: Non-Band Member (Daily Wellness & Care Journal)
               // ==========================================
-              if (!isAllFamily && currentMember != null && !hasBand) ...[
+              if (!isAllFamily && !hasBand) ...[
                 // 1. Device Status Banner (Notice that band is optional)
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -1918,10 +1905,12 @@ class _VitalsTabState extends State<VitalsTab> {
                   final dateStr =
                       '${vital.timestamp.month}/${vital.timestamp.day} • ${vital.timestamp.hour}:${vital.timestamp.minute.toString().padLeft(2, '0')}';
                   Color statusColor = AppColors.success;
-                  if (vital.status == 'CRITICAL')
+                  if (vital.status == 'CRITICAL') {
                     statusColor = AppColors.danger;
-                  if (vital.status == 'PRE_RISK')
+                  }
+                  if (vital.status == 'PRE_RISK') {
                     statusColor = AppColors.warning;
+                  }
 
                   String mainVal = '';
                   String unit = '';
@@ -1976,14 +1965,19 @@ class _VitalsTabState extends State<VitalsTab> {
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text(
-                                    vital.memberName,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 14,
-                                      color: textColor,
+                                  Expanded(
+                                    child: Text(
+                                      vital.memberName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                        color: textColor,
+                                      ),
                                     ),
                                   ),
+                                  const SizedBox(width: 8),
                                   StatusChip(
                                     label: vital.status,
                                     color: statusColor,
@@ -2286,6 +2280,657 @@ class _VitalsTabState extends State<VitalsTab> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PairTrackerBandSheet extends StatefulWidget {
+  final FamilyMemberModel member;
+
+  const _PairTrackerBandSheet({required this.member});
+
+  @override
+  State<_PairTrackerBandSheet> createState() => _PairTrackerBandSheetState();
+}
+
+class _PairTrackerBandSheetState extends State<_PairTrackerBandSheet> {
+  bool _isCheckingPermissions = true;
+  bool _hasPermission = false;
+  bool _isPermanentlyDenied = false;
+  bool _isScanning = false;
+  BluetoothAdapterState _adapterState = BluetoothAdapterState.unknown;
+  List<ScanResult> _devices = [];
+  StreamSubscription<List<ScanResult>>? _scanSub;
+  StreamSubscription<BluetoothAdapterState>? _adapterSub;
+  String? _connectingDeviceId;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _initBluetoothAndPermissions();
+  }
+
+  Future<void> _initBluetoothAndPermissions() async {
+    _adapterState = BluetoothBandService.adapterStateNow;
+    _adapterSub = BluetoothBandService.adapterStateStream.listen((state) {
+      if (mounted) {
+        setState(() => _adapterState = state);
+        if (state == BluetoothAdapterState.on && _hasPermission && !_isScanning) {
+          _startScan();
+        }
+      }
+    });
+
+    final hasPerms = await BluetoothBandService.hasPermissions();
+    if (hasPerms) {
+      if (mounted) {
+        setState(() {
+          _hasPermission = true;
+          _isCheckingPermissions = false;
+        });
+        if (_adapterState == BluetoothAdapterState.on) {
+          _startScan();
+        }
+      }
+    } else {
+      final granted = await BluetoothBandService.requestPermissions();
+      final permDenied =
+          await BluetoothBandService.isPermissionPermanentlyDenied();
+      if (mounted) {
+        setState(() {
+          _hasPermission = granted;
+          _isPermanentlyDenied = permDenied;
+          _isCheckingPermissions = false;
+        });
+        if (granted && _adapterState == BluetoothAdapterState.on) {
+          _startScan();
+        }
+      }
+    }
+  }
+
+  void _startScan() {
+    if (_adapterState != BluetoothAdapterState.on || !_hasPermission) return;
+    _scanSub?.cancel();
+    setState(() {
+      _isScanning = true;
+      _errorMessage = null;
+    });
+
+    _scanSub = BluetoothBandService.scan(
+      timeout: const Duration(seconds: 12),
+    ).listen(
+      (results) {
+        if (mounted) {
+          setState(() {
+            _devices = results;
+          });
+        }
+      },
+      onError: (e) {
+        if (mounted) {
+          setState(() {
+            _isScanning = false;
+            _errorMessage = 'Scan error: $e';
+          });
+        }
+      },
+      onDone: () {
+        if (mounted) {
+          setState(() => _isScanning = false);
+        }
+      },
+    );
+  }
+
+  Future<void> _connectDevice(ScanResult result) async {
+    final device = result.device;
+    setState(() {
+      _connectingDeviceId = device.remoteId.str;
+      _errorMessage = null;
+    });
+
+    final success =
+        await BluetoothBandService.connect(device, widget.member.id);
+
+    if (!mounted) return;
+
+    if (success) {
+      DeviceUtils.hapticSuccess();
+      Navigator.pop(context);
+      final devName = device.platformName.isNotEmpty
+          ? device.platformName
+          : (result.advertisementData.advName.isNotEmpty
+              ? result.advertisementData.advName
+              : 'Tracker Band');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.success,
+          content: Text(
+            'Connected $devName for ${widget.member.name}! Live telemetry enabled.',
+          ),
+        ),
+      );
+    } else {
+      DeviceUtils.hapticMedium();
+      setState(() {
+        _connectingDeviceId = null;
+        _errorMessage = BluetoothBandService.getLastError(widget.member.id) ??
+            'Could not connect to device.';
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scanSub?.cancel();
+    _adapterSub?.cancel();
+    BluetoothBandService.stopScan();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final textColor = isDark ? Colors.white : AppColors.textPrimaryLight;
+    final subtextColor =
+        isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.white24 : AppColors.lightBorder,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryBlue.withValues(alpha: 0.15),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.bluetooth_searching_rounded,
+                    color: AppColors.primaryBlue,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Pair Smart Tracker Band',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: textColor,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Connecting device for ${widget.member.name}',
+                        style: TextStyle(fontSize: 12, color: subtextColor),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                  onPressed: () => Navigator.pop(context),
+                  tooltip: 'Cancel',
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // Error banner if any
+            if (_errorMessage != null) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppColors.danger.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      color: AppColors.danger,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _errorMessage!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.danger,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
+            // State-based body
+            if (_isCheckingPermissions) ...[
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 32),
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      ),
+                      SizedBox(height: 12),
+                      Text('Checking Bluetooth permissions...'),
+                    ],
+                  ),
+                ),
+              ),
+            ] else if (!_hasPermission) ...[
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Column(
+                    children: [
+                      const Icon(
+                        Icons.bluetooth_disabled_rounded,
+                        size: 44,
+                        color: AppColors.warning,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Bluetooth Permissions Required',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'FamilyCare needs Bluetooth and Location permissions to scan for health bands.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: subtextColor),
+                      ),
+                      const SizedBox(height: 16),
+                      if (_isPermanentlyDenied)
+                        ElevatedButton.icon(
+                          onPressed: () => openAppSettings(),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primaryBlue,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(Icons.settings_rounded, size: 16),
+                          label: const Text('Open Settings'),
+                        )
+                      else
+                        ElevatedButton(
+                          onPressed: _initBluetoothAndPermissions,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primaryBlue,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: const Text('Grant Permissions'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ] else if (_adapterState == BluetoothAdapterState.off) ...[
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Column(
+                    children: [
+                      const Icon(
+                        Icons.bluetooth_disabled_rounded,
+                        size: 44,
+                        color: AppColors.warning,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Bluetooth is Turned Off',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Please turn on Bluetooth to connect to your band.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: subtextColor),
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        onPressed: () => BluetoothBandService.turnOnBluetooth(),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primaryBlue,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        icon: const Icon(Icons.bluetooth_rounded, size: 16),
+                        label: const Text('Turn On Bluetooth'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ] else ...[
+              // Scanning & Device List Header
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Available Devices (${_devices.length})',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: subtextColor,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (_isScanning)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.primaryBlue,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Scanning...',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.primaryBlue,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    InkWell(
+                      onTap: _startScan,
+                      borderRadius: BorderRadius.circular(6),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.refresh_rounded,
+                              size: 14,
+                              color: AppColors.primaryBlue,
+                            ),
+                            SizedBox(width: 4),
+                            Text(
+                              'Scan again',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.primaryBlue,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+
+              if (_devices.isEmpty && _isScanning) ...[
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 36),
+                    child: Column(
+                      children: [
+                        const SizedBox(
+                          width: 32,
+                          height: 32,
+                          child: CircularProgressIndicator(strokeWidth: 2.5),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          'Searching for nearby devices...',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: textColor,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Ensure your health band is powered on and in pairing mode.',
+                          style: TextStyle(fontSize: 12, color: subtextColor),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ] else if (_devices.isEmpty && !_isScanning) ...[
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 32),
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.devices_other_rounded,
+                          size: 40,
+                          color: subtextColor,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'No Bluetooth devices found nearby.',
+                          style: TextStyle(fontSize: 13, color: subtextColor),
+                        ),
+                        const SizedBox(height: 12),
+                        ElevatedButton.icon(
+                          onPressed: _startScan,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primaryBlue,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(Icons.refresh_rounded, size: 16),
+                          label: const Text('Try Again'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ] else ...[
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(context).size.height * 0.42,
+                  ),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: _devices.length,
+                    itemBuilder: (context, index) {
+                      final result = _devices[index];
+                      final name = result.device.platformName.isNotEmpty
+                          ? result.device.platformName
+                          : result.advertisementData.advName;
+                      final isCompatible =
+                          BluetoothBandService.isDeviceCompatible(result);
+                      final isConnectingThis =
+                          _connectingDeviceId == result.device.remoteId.str;
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF1F2E27)
+                              : AppColors.lightBg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isCompatible
+                                ? AppColors.secondaryTeal.withValues(alpha: 0.3)
+                                : (isDark
+                                    ? Colors.white10
+                                    : AppColors.lightBorder),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              isCompatible
+                                  ? Icons.watch_rounded
+                                  : Icons.bluetooth_rounded,
+                              color: isCompatible
+                                  ? AppColors.secondaryTeal
+                                  : subtextColor,
+                              size: 22,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    name.isNotEmpty ? name : 'Unknown Device',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: textColor,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Wrap(
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: [
+                                      Text(
+                                        '${result.rssi} dBm',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: subtextColor,
+                                        ),
+                                      ),
+                                      StatusChip(
+                                        label: isCompatible
+                                            ? 'Compatible'
+                                            : 'Unknown',
+                                        color: isCompatible
+                                            ? AppColors.secondaryTeal
+                                            : Colors.grey,
+                                        fontSize: 10,
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (isConnectingThis)
+                              const SizedBox(
+                                width: 28,
+                                height: 28,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                  color: AppColors.primaryBlue,
+                                ),
+                              )
+                            else
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: isCompatible
+                                      ? AppColors.primaryBlue
+                                      : Colors.grey.shade600,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 6,
+                                  ),
+                                  minimumSize: const Size(54, 30),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                ),
+                                onPressed: _connectingDeviceId != null
+                                    ? null
+                                    : () => _connectDevice(result),
+                                child: const Text(
+                                  'Pair',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

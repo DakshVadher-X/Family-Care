@@ -1,28 +1,92 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' as sb;
-import 'package:familycare/core/config/supabase_config.dart';
-import 'package:familycare/core/database/supabase_tables.dart';
-import 'package:familycare/models/user_model.dart';
-import 'package:familycare/services/family_service.dart';
-import 'package:familycare/services/medicine_service.dart';
-import 'package:familycare/services/appointment_service.dart';
-import 'package:familycare/services/record_service.dart';
-import 'package:familycare/services/vitals_service.dart';
-import 'package:familycare/services/activity_service.dart';
-import 'package:familycare/services/support_ticket_service.dart';
-import 'package:familycare/services/family_chat_service.dart';
-import 'package:familycare/services/sync_queue_service.dart';
-import 'package:familycare/services/notification_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:familycare/core/constants/app_config.dart';
+import 'package:familycare/core/network/api_client.dart';
+import 'package:familycare/core/network/api_endpoints.dart';
+import 'package:familycare/core/network/realtime_sync_service.dart';
+import 'package:familycare/core/utils/id_utils.dart';
+import 'package:familycare/features/appointments/data/services/appointment_service.dart';
+import 'package:familycare/features/auth/data/models/user_model.dart';
+import 'package:familycare/features/dashboard/data/services/activity_service.dart';
+import 'package:familycare/features/family/data/services/family_chat_service.dart';
+import 'package:familycare/features/family/data/services/family_service.dart';
+import 'package:familycare/features/medicines/data/services/medicine_service.dart';
+import 'package:familycare/features/notifications/data/services/notification_service.dart';
+import 'package:familycare/features/records/data/services/record_service.dart';
+import 'package:familycare/features/support/data/services/support_ticket_service.dart';
+import 'package:familycare/features/vitals/data/services/vitals_service.dart';
 import 'package:familycare/services/shake_detector_service.dart';
+import 'package:familycare/services/sync_queue_service.dart';
 
 class AuthException implements Exception {
   final String message;
-  const AuthException(this.message);
+  final String? code;
+  final String? statusCode;
+  const AuthException(this.message, {this.code, this.statusCode});
 
   @override
   String toString() => message;
+}
+
+class AuthRateLimitException extends AuthException {
+  final int retryAfterSeconds;
+
+  const AuthRateLimitException(
+    super.message, {
+    required this.retryAfterSeconds,
+    super.statusCode,
+  }) : super(code: 'over_email_send_rate_limit');
+}
+
+class AuthRateLimitHelper {
+  static final RegExp _secondsPattern = RegExp(
+    r'(?:after|every|wait|in)\s+(\d+)\s*seconds?',
+    caseSensitive: false,
+  );
+
+  static AuthException? parseRateLimit({
+    String? message,
+    String? code,
+    String? statusCode,
+  }) {
+    final msg = message ?? '';
+    final lowMsg = msg.toLowerCase();
+    final lowCode = (code ?? '').toLowerCase();
+    final is429 = statusCode == '429';
+    final isRateCode = lowCode.contains('rate_limit') || lowCode == 'too_many_requests';
+    final isSecurityThrottle = lowMsg.contains('for security purposes') && lowMsg.contains('second');
+
+    if (!is429 && !isRateCode && !isSecurityThrottle) {
+      return null;
+    }
+
+    final secMatch = _secondsPattern.firstMatch(msg);
+    if (secMatch != null) {
+      final secs = int.tryParse(secMatch.group(1) ?? '') ?? 60;
+      return AuthRateLimitException(
+        'Please wait $secs seconds before requesting another code.',
+        retryAfterSeconds: secs,
+        statusCode: statusCode,
+      );
+    }
+
+    if (isSecurityThrottle || lowMsg.contains('once every')) {
+      return AuthRateLimitException(
+        'Please wait 60 seconds before requesting another code.',
+        retryAfterSeconds: 60,
+        statusCode: statusCode,
+      );
+    }
+
+    return AuthException(
+      "We've reached the email sending limit. Please try again in about an hour, or contact support.",
+      code: lowCode.isNotEmpty ? lowCode : 'over_email_send_rate_limit',
+    );
+  }
 }
 
 class AuthService {
@@ -34,169 +98,167 @@ class AuthService {
   static const String _keyUserName = 'fc_auth_user_name';
   static const String _keyUserRole = 'fc_auth_user_role';
   static const String _keySessionToken = 'fc_auth_session_token';
+  static const String _keyRefreshToken = 'fc_auth_refresh_token';
   static const String _keySecureSessionToken = 'fc_auth_secure_session_token';
+  static const String _keySecureRefreshToken = 'fc_auth_secure_refresh_token';
   static const String _keyRememberMe = 'fc_auth_remember_me';
   static const String _keyLastLogin = 'fc_auth_last_login';
-  static const String _keyBiometrics = 'fc_auth_biometrics_enabled';
   static const String _keyHasAccountOnDevice = 'fc_has_account_on_device';
+  static const String _keyHouseholdId = 'fc_auth_household_id';
 
-  /// Reactive notifier for the currently authenticated user
-  /// Empty unauthenticated placeholder on app start
-  static final ValueNotifier<UserModel> currentUserNotifier =
-      ValueNotifier<UserModel>(
-        const UserModel(id: '', name: '', email: '', role: ''),
-      );
+  static const String _keyUserAvatar = 'fc_auth_user_avatar';
+  static const String _keyUserPhone = 'fc_auth_user_phone';
+  static const String _keyUserDob = 'fc_auth_user_dob';
+  static const String _keyUserGender = 'fc_auth_user_gender';
+  static const String _keyUserCity = 'fc_auth_user_city';
+  static const String _keyUserCreatedAt = 'fc_auth_user_created_at';
 
-  /// Direct getter for the currently authenticated user
+  static String? _pendingResetToken;
+
+  static const UserModel _emptyUser = UserModel(
+    id: '',
+    name: '',
+    email: '',
+    role: 'FAMILY_MEMBER',
+  );
+
+  static final ValueNotifier<UserModel> currentUserNotifier = ValueNotifier<UserModel>(_emptyUser);
   static UserModel get currentUser => currentUserNotifier.value;
-
-  /// Whether the currently authenticated user has administrative permission to manage family members.
   static bool get canManageFamily => currentUser.canManageFamily;
+  static bool lastRegistrationRequiresConfirmation = false;
 
   static String formatNameFromEmail(String email) {
-    if (!email.contains('@')) return 'Family Member';
-    final handle = email.split('@').first;
-    final parts = handle.split(RegExp(r'[._\-]'));
-    final formatted = parts
-        .where((p) => p.isNotEmpty)
-        .map((p) => p[0].toUpperCase() + p.substring(1).toLowerCase())
-        .join(' ');
-    return formatted.isNotEmpty ? formatted : 'Family Member';
+    final cleaned = email.trim();
+    if (cleaned.isEmpty || !cleaned.contains('@')) return 'User';
+    final prefix = cleaned.split('@').first;
+    final parts = prefix.split(RegExp(r'[._\-]')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return 'User';
+    return parts.map((p) => p[0].toUpperCase() + p.substring(1).toLowerCase()).join(' ');
   }
 
-  /// Get the session token securely from FlutterSecureStorage with migration from SharedPreferences.
+  static String _mapBackendRole(String? role) {
+    switch ((role ?? '').trim().toUpperCase()) {
+      case 'FAMILY_ADMIN':
+      case 'ADMIN':
+      case 'PRIMARY_CAREGIVER':
+      case 'FAMILY ADMIN':
+        return 'FAMILY_ADMIN';
+      case 'CAREGIVER':
+        return 'CAREGIVER';
+      case 'FAMILY_MEMBER':
+      case 'MEMBER':
+      case 'FAMILY MEMBER':
+        return 'FAMILY_MEMBER';
+      default:
+        return role != null && role.trim().isNotEmpty ? role.trim() : 'FAMILY_ADMIN';
+    }
+  }
+
   static Future<String?> getSessionToken() async {
-    if (SupabaseConfig.isConfigured) {
-      final session = SupabaseConfig.client.auth.currentSession;
-      if (session != null && !session.isExpired) {
-        return session.accessToken;
-      }
-    }
-
     try {
-      final secureToken = await _secureStorage.read(
-        key: _keySecureSessionToken,
-      );
-      if (secureToken != null && secureToken.isNotEmpty) {
-        return secureToken;
-      }
+      final secureToken = await _secureStorage.read(key: _keySecureSessionToken);
+      if (secureToken != null && secureToken.isNotEmpty) return secureToken;
     } catch (e) {
-      debugPrint('AuthService: secure storage read failed: $e');
+      debugPrint('AuthService: secure token read fallback: $e');
     }
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keySessionToken);
+  }
 
+  static Future<String?> _getRefreshToken() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getString(_keySessionToken);
-    } catch (_) {
-      return null;
+      final secureRefresh = await _secureStorage.read(key: _keySecureRefreshToken);
+      if (secureRefresh != null && secureRefresh.isNotEmpty) return secureRefresh;
+    } catch (e) {
+      debugPrint('AuthService: secure refresh token read fallback: $e');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keyRefreshToken);
+  }
+
+  static Future<void> _saveTokens(String? accessToken, String? refreshToken) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (accessToken != null && accessToken.isNotEmpty) {
+      try {
+        await _secureStorage.write(key: _keySecureSessionToken, value: accessToken);
+        await prefs.remove(_keySessionToken);
+      } catch (e) {
+        debugPrint('AuthService: secure token write fallback: $e');
+        await prefs.setString(_keySessionToken, accessToken);
+      }
+    }
+    if (refreshToken != null && refreshToken.isNotEmpty) {
+      try {
+        await _secureStorage.write(key: _keySecureRefreshToken, value: refreshToken);
+        await prefs.remove(_keyRefreshToken);
+      } catch (e) {
+        debugPrint('AuthService: secure refresh token write fallback: $e');
+        await prefs.setString(_keyRefreshToken, refreshToken);
+      }
     }
   }
 
-  /// Check whether an authenticated session currently exists and user ID is valid
   static Future<bool> isLoggedIn() async {
-    try {
-      // 1. If Supabase is configured, check active Supabase Auth session
-      if (SupabaseConfig.isConfigured) {
-        final session = SupabaseConfig.client.auth.currentSession;
-        final user = SupabaseConfig.client.auth.currentUser;
-
-        if (session != null &&
-            !session.isExpired &&
-            user != null &&
-            user.id.isNotEmpty) {
-          final userModel = await _loadProfileForUser(
-            user.id,
-            user.email ?? '',
-            user.userMetadata,
-            session.accessToken,
-          );
-          currentUserNotifier.value = userModel;
-          return true;
-        }
-      }
-
-      // 2. Fallback to cached local preferences
-      final prefs = await SharedPreferences.getInstance();
-      final loggedIn = prefs.getBool(_keyIsLoggedIn) ?? false;
-
-      if (loggedIn) {
-        final user = await getUserModel();
-        if (user.id.isNotEmpty) {
-          currentUserNotifier.value = user;
-          return true;
-        }
-      }
-      return false;
-    } catch (e) {
-      debugPrint('AuthService: isLoggedIn error: $e');
-      return false;
-    }
+    final prefs = await SharedPreferences.getInstance();
+    final localLoggedIn = prefs.getBool(_keyIsLoggedIn) ?? false;
+    final token = await getSessionToken();
+    return localLoggedIn && token != null && token.isNotEmpty;
   }
 
-  /// Check if any account previously existed on this device
   static Future<bool> hasExistingAccount() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final hasFlag = prefs.getBool(_keyHasAccountOnDevice) ?? false;
-      final email = prefs.getString(_keyUserEmail);
-      return hasFlag || (email != null && email.isNotEmpty);
-    } catch (_) {
-      return false;
-    }
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyHasAccountOnDevice) ?? false;
   }
 
-  /// Helper to load user profile from profiles table or fall back to userMetadata/cache
+  static Future<void> _cacheProfileLocally(UserModel user) async {
+    if (user.id.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final uid = user.id;
+    if (user.name.isNotEmpty) await prefs.setString('${_keyUserName}_$uid', user.name);
+    if (user.email.isNotEmpty) await prefs.setString('${_keyUserEmail}_$uid', user.email);
+    await prefs.setString('${_keyUserRole}_$uid', user.role);
+    if (user.phone != null) await prefs.setString('${_keyUserPhone}_$uid', user.phone!);
+    if (user.dateOfBirth != null) await prefs.setString('${_keyUserDob}_$uid', user.dateOfBirth!.toIso8601String());
+    if (user.gender != null) await prefs.setString('${_keyUserGender}_$uid', user.gender!);
+    if (user.city != null) await prefs.setString('${_keyUserCity}_$uid', user.city!);
+    if (user.avatarUrl != null) await prefs.setString('${_keyUserAvatar}_$uid', user.avatarUrl!);
+    if (user.createdAt != null) await prefs.setString('${_keyUserCreatedAt}_$uid', user.createdAt!.toIso8601String());
+  }
+
   static Future<UserModel> _loadProfileForUser(
     String userId,
-    String email,
-    Map<String, dynamic>? metadata,
-    String? token,
-  ) async {
-    String name =
-        metadata?['full_name']?.toString() ??
-        metadata?['name']?.toString() ??
-        formatNameFromEmail(email);
-    String role = 'FAMILY_MEMBER'; // Safe default role
-
-    if (SupabaseConfig.isConfigured) {
-      try {
-        dynamic row;
-        try {
-          row = await SupabaseConfig.client
-              .from(SupabaseTables.profiles)
-              .select()
-              .eq('id', userId)
-              .maybeSingle();
-        } catch (_) {
-          try {
-            row = await SupabaseConfig.client
-                .from(SupabaseTables.profiles)
-                .select()
-                .eq('user_id', userId)
-                .maybeSingle();
-          } catch (_) {}
-        }
-
-        if (row != null) {
-          name =
-              row['full_name']?.toString() ?? row['name']?.toString() ?? name;
-          role = row['role']?.toString() ?? role;
-        }
-      } catch (e) {
-        debugPrint('AuthService: load profile error: $e');
-      }
-    }
+    String email, {
+    String? fallbackName,
+    String? fallbackRole,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final storedName = prefs.getString('${_keyUserName}_$userId') ?? prefs.getString(_keyUserName);
+    final storedRole = prefs.getString('${_keyUserRole}_$userId') ?? prefs.getString(_keyUserRole);
+    final storedPhone = prefs.getString('${_keyUserPhone}_$userId') ?? prefs.getString(_keyUserPhone);
+    final storedDob = prefs.getString('${_keyUserDob}_$userId') ?? prefs.getString(_keyUserDob);
+    final storedGender = prefs.getString('${_keyUserGender}_$userId') ?? prefs.getString(_keyUserGender);
+    final storedCity = prefs.getString('${_keyUserCity}_$userId') ?? prefs.getString(_keyUserCity);
+    final storedAvatar = prefs.getString('${_keyUserAvatar}_$userId') ?? prefs.getString(_keyUserAvatar);
+    final storedCreated = prefs.getString('${_keyUserCreatedAt}_$userId') ?? prefs.getString(_keyUserCreatedAt);
 
     return UserModel(
       id: userId,
-      name: name,
+      name: (storedName != null && storedName.isNotEmpty)
+          ? storedName
+          : (fallbackName ?? formatNameFromEmail(email)),
       email: email,
-      role: role,
-      sessionToken: token,
+      role: (storedRole != null && storedRole.isNotEmpty)
+          ? storedRole
+          : (fallbackRole ?? 'Family Admin'),
+      phone: storedPhone,
+      dateOfBirth: storedDob != null ? DateTime.tryParse(storedDob) : null,
+      gender: storedGender,
+      city: storedCity,
+      avatarUrl: storedAvatar,
+      createdAt: storedCreated != null ? DateTime.tryParse(storedCreated) : DateTime.now(),
     );
   }
 
-  /// Securely save session details
   static Future<void> saveSession({
     required String email,
     String? id,
@@ -204,60 +266,72 @@ class AuthService {
     String? role,
     bool rememberMe = true,
     String? token,
+    String? refreshToken,
+    String? avatarUrl,
+    String? phone,
+    DateTime? dateOfBirth,
+    String? gender,
+    String? city,
+    DateTime? createdAt,
+    String? householdId,
   }) async {
     final prefs = await SharedPreferences.getInstance();
-
-    final userId = (id != null && id.trim().isNotEmpty)
-        ? id.trim()
-        : IdUtils.newUuid();
-    final sessionToken = (token != null && token.isNotEmpty)
-        ? token
-        : 'fc_sess_${userId.replaceAll("-", "")}';
-    final displayName = (name != null && name.trim().isNotEmpty)
+    final cleanEmail = email.trim();
+    final userId = (id != null && id.isNotEmpty)
+        ? id
+        : (prefs.getString(_keyUserId) ?? IdUtils.newUuid());
+    final resolvedName = (name != null && name.trim().isNotEmpty)
         ? name.trim()
-        : formatNameFromEmail(email);
-    final userRole = (role != null && role.trim().isNotEmpty)
-        ? role
-        : 'FAMILY_ADMIN';
+        : formatNameFromEmail(cleanEmail);
+    final resolvedRole = _mapBackendRole(role);
+    final resolvedToken = (token != null && token.trim().isNotEmpty)
+        ? token.trim()
+        : 'local_session_${DateTime.now().millisecondsSinceEpoch}';
 
     await prefs.setBool(_keyIsLoggedIn, true);
     await prefs.setString(_keyUserId, userId);
-    await prefs.setString(_keyUserEmail, email);
-    await prefs.setString(_keyUserName, displayName);
-    await prefs.setString(_keyUserRole, userRole);
+    await prefs.setString(_keyUserEmail, cleanEmail);
+    await prefs.setString(_keyUserName, resolvedName);
+    await prefs.setString(_keyUserRole, resolvedRole);
     await prefs.setBool(_keyRememberMe, rememberMe);
-    await prefs.setBool(_keyHasAccountOnDevice, true);
     await prefs.setString(_keyLastLogin, DateTime.now().toIso8601String());
+    await prefs.setBool(_keyHasAccountOnDevice, true);
 
-    bool secureSaved = false;
-    if (sessionToken.isNotEmpty) {
-      try {
-        await _secureStorage.write(
-          key: _keySecureSessionToken,
-          value: sessionToken,
-        );
-        secureSaved = true;
-      } catch (e) {
-        debugPrint('AuthService: secure storage write failed: $e');
-      }
+    if (phone != null) await prefs.setString(_keyUserPhone, phone);
+    if (dateOfBirth != null) await prefs.setString(_keyUserDob, dateOfBirth.toIso8601String());
+    if (gender != null) await prefs.setString(_keyUserGender, gender);
+    if (city != null) await prefs.setString(_keyUserCity, city);
+    if (avatarUrl != null) await prefs.setString(_keyUserAvatar, avatarUrl);
+    if (createdAt != null) await prefs.setString(_keyUserCreatedAt, createdAt.toIso8601String());
+    if (householdId != null && householdId.isNotEmpty) {
+      await prefs.setString(_keyHouseholdId, householdId);
     }
 
-    if (secureSaved) {
-      await prefs.remove(_keySessionToken);
-    } else if (sessionToken.isNotEmpty) {
-      await prefs.setString(_keySessionToken, sessionToken);
-    }
+    await _saveTokens(resolvedToken, refreshToken);
 
-    currentUserNotifier.value = UserModel(
-      id: userId,
-      name: displayName,
-      email: email,
-      role: userRole,
-      sessionToken: sessionToken,
+    final cachedUser = await _loadProfileForUser(
+      userId,
+      cleanEmail,
+      fallbackName: resolvedName,
+      fallbackRole: resolvedRole,
     );
+    final user = cachedUser.copyWith(
+      id: userId,
+      name: resolvedName,
+      email: cleanEmail,
+      role: resolvedRole,
+      phone: phone ?? cachedUser.phone,
+      dateOfBirth: dateOfBirth ?? cachedUser.dateOfBirth,
+      gender: gender ?? cachedUser.gender,
+      city: city ?? cachedUser.city,
+      avatarUrl: avatarUrl ?? cachedUser.avatarUrl,
+      createdAt: createdAt ?? cachedUser.createdAt ?? DateTime.now(),
+    );
+
+    await _cacheProfileLocally(user);
+    currentUserNotifier.value = user;
   }
 
-  /// Retrieve stored user profile information as Map
   static Future<Map<String, String?>> getCurrentUser() async {
     final prefs = await SharedPreferences.getInstance();
     final token = await getSessionToken();
@@ -267,362 +341,551 @@ class AuthService {
       'name': prefs.getString(_keyUserName),
       'role': prefs.getString(_keyUserRole),
       'sessionToken': token,
+      'avatarUrl': prefs.getString(_keyUserAvatar),
+      'phone': prefs.getString(_keyUserPhone),
+      'gender': prefs.getString(_keyUserGender),
+      'city': prefs.getString(_keyUserCity),
+      'dob': prefs.getString(_keyUserDob),
     };
   }
 
-  /// Retrieve stored UserModel without hard-coded defaults
   static Future<UserModel> getUserModel() async {
     final prefs = await SharedPreferences.getInstance();
-    final token = await getSessionToken();
-    return UserModel(
-      id: prefs.getString(_keyUserId) ?? '',
-      name: prefs.getString(_keyUserName) ?? '',
-      email: prefs.getString(_keyUserEmail) ?? '',
-      role: prefs.getString(_keyUserRole) ?? '',
-      sessionToken: token,
+    final id = prefs.getString(_keyUserId) ?? '';
+    final email = prefs.getString(_keyUserEmail) ?? '';
+    if (id.isEmpty && email.isEmpty) return _emptyUser;
+    final user = await _loadProfileForUser(
+      id,
+      email,
+      fallbackName: prefs.getString(_keyUserName),
+      fallbackRole: prefs.getString(_keyUserRole),
     );
+    currentUserNotifier.value = user;
+    return user;
   }
 
-  /// Get remembered email if remember-me was chosen
+  static Future<String?> getHouseholdId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keyHouseholdId);
+  }
+
   static Future<String?> getRememberedEmail() async {
     final prefs = await SharedPreferences.getInstance();
-    final rememberMe = prefs.getBool(_keyRememberMe) ?? false;
-    if (rememberMe) {
-      return prefs.getString(_keyUserEmail);
+    final remember = prefs.getBool(_keyRememberMe) ?? true;
+    return remember ? prefs.getString(_keyUserEmail) : null;
+  }
+
+  /// Attempts to refresh expired access token using saved Spring Boot refreshToken.
+  static Future<bool> tryRefreshAccessToken() async {
+    final refreshToken = await _getRefreshToken();
+    if (refreshToken == null || refreshToken.isEmpty || ApiClient.baseUrl.isEmpty) {
+      return false;
     }
-    return null;
-  }
-
-  /// Biometric login toggle persistence
-  static Future<bool> isBiometricsEnabled() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_keyBiometrics) ?? true;
-  }
-
-  static Future<void> setBiometricsEnabled(bool enabled) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_keyBiometrics, enabled);
-  }
-
-  /// Validate current session with Supabase Auth or backend
-  /// Returns false on expired/invalid session or any error.
-  static Future<bool> validateSession() async {
-    if (SupabaseConfig.isConfigured) {
-      try {
-        final session = SupabaseConfig.client.auth.currentSession;
-        if (session == null || session.isExpired) {
-          return false;
-        }
-        final user = SupabaseConfig.client.auth.currentUser;
-        if (user == null || user.id.isEmpty) {
-          return false;
-        }
-
-        final model = await _loadProfileForUser(
-          user.id,
-          user.email ?? currentUser.email,
-          user.userMetadata,
-          session.accessToken,
-        );
-        currentUserNotifier.value = model;
+    final res = await ApiClient.requestDetailed(
+      ApiEndpoints.refresh,
+      method: 'POST',
+      body: {'refreshToken': refreshToken},
+      allowTokenRefresh: false,
+    );
+    if (res.isSuccess && res.data is Map) {
+      final newAccess = res.data['accessToken']?.toString();
+      final newRefresh = res.data['refreshToken']?.toString() ?? refreshToken;
+      if (newAccess != null && newAccess.isNotEmpty) {
+        await _saveTokens(newAccess, newRefresh);
         return true;
-      } catch (e) {
-        debugPrint('AuthService: validateSession failed: $e');
-        return false;
       }
     }
-
-    // When server connection is unconfigured or offline, unverified session returns false
     return false;
   }
 
-  static bool lastRegistrationRequiresConfirmation = false;
+  /// Validates the current JWT session against Spring Boot `/api/v1/me` (allowing offline fallback).
+  static Future<bool> validateSession() async {
+    final token = await getSessionToken();
+    final prefs = await SharedPreferences.getInstance();
+    final localLoggedIn = prefs.getBool(_keyIsLoggedIn) ?? false;
+    if (!localLoggedIn || token == null || token.isEmpty) return false;
 
-  /// Attempt Login with Supabase Auth, validating credentials and tokens.
-  /// Saves role and name returned by the SERVER/profiles table, never the client role.
+    if (ApiClient.baseUrl.isEmpty) {
+      return !token.startsWith('local_session_');
+    }
+
+    final res = await ApiClient.requestDetailed(ApiEndpoints.me);
+    if (res.isSuccess && res.data is Map) {
+      final me = Map<String, dynamic>.from(res.data as Map);
+      final latestToken = await getSessionToken() ?? token;
+      await saveSession(
+        id: me['id']?.toString(),
+        email: me['email']?.toString() ?? currentUser.email,
+        name: me['fullName']?.toString(),
+        role: me['householdRole']?.toString(),
+        phone: me['phone']?.toString(),
+        createdAt: DateTime.tryParse(me['createdAt']?.toString() ?? ''),
+        token: latestToken,
+        householdId: me['householdId']?.toString(),
+      );
+      return true;
+    }
+    if (res.isNetworkError) {
+      // Offline access only permitted for sessions backed by a real server JWT.
+      return !token.startsWith('local_session_');
+    }
+    if (res.statusCode == 401 || res.statusCode == 403) {
+      await clearSession();
+    }
+    return false;
+  }
+
+  static Future<bool> restoreSession() async {
+    try {
+      final valid = await validateSession();
+      if (!valid) return false;
+      final user = await getUserModel();
+      if (user.id.isNotEmpty) {
+        currentUserNotifier.value = user;
+        await initUserData();
+        return true;
+      }
+      return false;
+    } catch (e) {
+      debugPrint('AuthService restoreSession error: $e');
+      return false;
+    }
+  }
+
+  /// Authenticates against Spring Boot `POST /api/auth/login` and initializes synced data.
   static Future<bool> login({
     required String email,
     required String password,
     bool rememberMe = true,
   }) async {
-    if (!SupabaseConfig.isConfigured) {
+    if (ApiClient.baseUrl.isEmpty) {
       throw const AuthException(
-        'Supabase authentication is not configured. Provide SUPABASE_PUBLISHABLE_KEY via --dart-define.',
+        'Server address is not configured. Check your server URL in Settings.',
       );
     }
 
-    try {
-      final response = await SupabaseConfig.client.auth.signInWithPassword(
-        email: email.trim(),
-        password: password,
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || password.isEmpty) {
+      throw const AuthException('Email and password are required.');
+    }
+
+    var res = await ApiClient.requestDetailed(
+      ApiEndpoints.login,
+      method: 'POST',
+      body: {'email': cleanEmail, 'password': password},
+      timeout: const Duration(seconds: 20),
+    );
+    // If Neon serverless isolate/DB was waking from sleep, retry once automatically
+    if (res.isNetworkError && ApiClient.testClient == null) {
+      await Future.delayed(const Duration(milliseconds: 300));
+      res = await ApiClient.requestDetailed(
+        ApiEndpoints.login,
+        method: 'POST',
+        body: {'email': cleanEmail, 'password': password},
+        timeout: const Duration(seconds: 25),
       );
+    }
 
-      final user = response.user;
-      final session = response.session;
-      if (user == null || session == null) {
-        throw const AuthException('Invalid email or password');
-      }
+    if (!res.isSuccess || res.data is! Map) {
+      final code = res.data is Map ? res.data['error']?.toString() : null;
+      final rateLimit = AuthRateLimitHelper.parseRateLimit(
+        message: res.errorMessage,
+        code: code,
+        statusCode: res.statusCode.toString(),
+      );
+      if (rateLimit != null) throw rateLimit;
 
-      final userId = user.id; // Supabase user UUID
-
-      // Fetch profile from server table
-      String userName =
-          user.userMetadata?['full_name']?.toString() ??
-          user.userMetadata?['name']?.toString() ??
-          formatNameFromEmail(email);
-      String userRole =
-          'FAMILY_MEMBER'; // safe default; never trust client role metadata
-
-      try {
-        dynamic profileRow;
-        try {
-          profileRow = await SupabaseConfig.client
-              .from(SupabaseTables.profiles)
-              .select()
-              .eq('id', userId)
-              .maybeSingle();
-        } catch (_) {
-          try {
-            profileRow = await SupabaseConfig.client
-                .from(SupabaseTables.profiles)
-                .select()
-                .eq('user_id', userId)
-                .maybeSingle();
-          } catch (_) {}
-        }
-
-        if (profileRow != null) {
-          userName =
-              profileRow['full_name']?.toString() ??
-              profileRow['name']?.toString() ??
-              userName;
-          userRole = profileRow['role']?.toString() ?? userRole;
+      String message = res.errorMessage ?? 'Invalid email or password.';
+      if (res.statusCode == 401) {
+        message = 'Invalid email or password. Please try again.';
+      } else if (res.statusCode == 403) {
+        if (code == 'account_inactive' || code == 'account_suspended') {
+          message = 'Your account has been deactivated or suspended.';
+        } else if (code == 'unverified' || code == 'email_not_verified') {
+          message = 'Account not verified. Please check your email.';
         } else {
-          // Idempotent upsert if signup trigger has not executed yet
-          try {
-            await SupabaseConfig.client.from(SupabaseTables.profiles).upsert({
-              'id': userId,
-              'email': email.trim(),
-              'full_name': userName,
-              'role': 'FAMILY_MEMBER',
-              'updated_at': DateTime.now().toIso8601String(),
-            });
-          } catch (_) {
-            try {
-              await SupabaseConfig.client.from(SupabaseTables.profiles).upsert({
-                'user_id': userId,
-                'email': email.trim(),
-                'name': userName,
-                'role': 'FAMILY_MEMBER',
-                'updated_at': DateTime.now().toIso8601String(),
-              });
-            } catch (_) {}
-          }
+          message = res.errorMessage ?? 'Access denied.';
         }
-      } catch (pe) {
-        debugPrint('AuthService: profile fetch/upsert note: $pe');
+      } else if (res.statusCode == 404) {
+        message = 'Account not found. Please check your email or register.';
+      } else if (res.statusCode == 503 || res.isNetworkError) {
+        message = res.errorMessage ?? 'Server is currently unavailable.';
       }
 
-      await saveSession(
-        id: userId,
-        email: email.trim(),
-        name: userName,
-        role: userRole,
-        rememberMe: rememberMe,
-        token: session.accessToken,
+      throw AuthException(
+        message,
+        code: code,
+        statusCode: res.statusCode.toString(),
       );
-
-      // Initialize per-user isolated data services
-      await initUserData();
-      return true;
-    } on sb.AuthException catch (e) {
-      final msg = e.message.toLowerCase();
-      if (msg.contains('invalid login') ||
-          msg.contains('invalid credentials') ||
-          msg.contains('invalid email or password')) {
-        throw const AuthException('Invalid email or password');
-      }
-      if (msg.contains('user not found') || msg.contains('no account')) {
-        throw const AuthException(
-          'No account found with this email. Please sign up first',
-        );
-      }
-      if (msg.contains('disabled') ||
-          msg.contains('banned') ||
-          msg.contains('deactivated')) {
-        throw const AuthException(
-          'Account is disabled. Please contact support',
-        );
-      }
-      if (msg.contains('email not confirmed')) {
-        throw const AuthException(
-          'Please verify your email address before logging in.',
-        );
-      }
-      throw AuthException(e.message);
-    } catch (e) {
-      if (e is AuthException) rethrow;
-      final errStr = e.toString().toLowerCase();
-      if (errStr.contains('socket') ||
-          errStr.contains('network') ||
-          errStr.contains('timeout') ||
-          errStr.contains('failed to connect')) {
-        throw const AuthException('Cannot reach server, check your connection');
-      }
-      throw AuthException('Login failed: $e');
     }
+
+    final map = Map<String, dynamic>.from(res.data as Map);
+    final accessToken = map['accessToken']?.toString() ?? '';
+    final refreshToken = map['refreshToken']?.toString();
+    final userId = map['userId']?.toString() ?? '';
+    final userEmail = map['email']?.toString() ?? cleanEmail;
+    final fullName = map['fullName']?.toString();
+    final role = map['role']?.toString();
+
+    if (accessToken.trim().isEmpty) {
+      throw const AuthException(
+        'Server response missing valid access token.',
+        code: 'missing_token',
+      );
+    }
+
+    String? resolvedRole = role;
+    String? phone = map['phone']?.toString();
+    DateTime? createdAt;
+    String? householdId = map['householdId']?.toString();
+    if (accessToken.isNotEmpty && ApiClient.testClient != null) {
+      final meRes = await ApiClient.requestDetailed(ApiEndpoints.me, token: accessToken);
+      if (meRes.isSuccess && meRes.data is Map) {
+        final me = Map<String, dynamic>.from(meRes.data as Map);
+        resolvedRole = me['householdRole']?.toString() ?? resolvedRole;
+        phone = me['phone']?.toString();
+        createdAt = DateTime.tryParse(me['createdAt']?.toString() ?? '');
+        householdId = me['householdId']?.toString();
+      }
+    }
+
+    await saveSession(
+      id: userId,
+      email: userEmail,
+      name: fullName,
+      role: resolvedRole,
+      phone: phone,
+      createdAt: createdAt,
+      rememberMe: rememberMe,
+      token: accessToken,
+      refreshToken: refreshToken,
+      householdId: householdId,
+    );
+
+    if (ApiClient.testClient != null) {
+      await initUserData();
+    } else {
+      unawaited(initUserData().catchError((e) {
+        debugPrint('AuthService background initUserData error: $e');
+      }));
+    }
+    return true;
   }
 
-  /// Attempt Register with Supabase Auth.
-  /// On 2xx, does NOT call saveSession and does NOT return a token or user to the client.
-  /// User must log in explicitly with credentials to ensure verified flow.
+  /// Registers a family user account in Spring Boot PostgreSQL `HealthCare` DB via `POST /api/auth/register`.
   static Future<bool> register({
     required String name,
     required String email,
     required String password,
     String role = 'FAMILY_ADMIN',
+    String? phone,
+    String? inviteToken,
   }) async {
-    if (!SupabaseConfig.isConfigured) {
+    if (ApiClient.baseUrl.isEmpty) {
       throw const AuthException(
-        'Supabase authentication is not configured. Provide SUPABASE_PUBLISHABLE_KEY via --dart-define.',
+        'Server address is not configured. Check your server URL in Settings.',
       );
     }
 
-    try {
-      final response = await SupabaseConfig.client.auth.signUp(
-        email: email.trim(),
-        password: password,
-        data: {'full_name': name.trim(), 'role': role},
-      );
-
-      if (response.user == null) {
-        throw const AuthException(
-          'Registration failed. Please verify your details.',
-        );
-      }
-
-      // Track if confirmation email is required
-      final bool emailConfirmed =
-          response.user?.emailConfirmedAt != null || response.session != null;
-      lastRegistrationRequiresConfirmation = !emailConfirmed;
-
-      // If Supabase project has email confirmations disabled and created a session,
-      // explicitly sign out so the user must follow the required flow: Sign Up FIRST -> Sign In SECOND.
-      if (SupabaseConfig.client.auth.currentSession != null) {
-        try {
-          await SupabaseConfig.client.auth.signOut();
-        } catch (_) {}
-      }
-
-      // Mark device as having had an account created
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool(_keyHasAccountOnDevice, true);
-      } catch (_) {}
-
-      // On 2xx do NOT call saveSession, do NOT log in. Return success only!
-      return true;
-    } on sb.AuthException catch (e) {
-      final msg = e.message.toLowerCase();
-      if (msg.contains('already registered') ||
-          msg.contains('already in use') ||
-          msg.contains('unique constraint')) {
-        throw const AuthException(
-          'An account with this email already exists. Please log in.',
-        );
-      }
-      if (msg.contains('weak password') ||
-          msg.contains('password should be at least')) {
-        throw AuthException(e.message);
-      }
-      throw AuthException(e.message);
-    } catch (e) {
-      if (e is AuthException) rethrow;
-      final errStr = e.toString().toLowerCase();
-      if (errStr.contains('socket') ||
-          errStr.contains('network') ||
-          errStr.contains('timeout') ||
-          errStr.contains('failed to connect')) {
-        throw const AuthException('Cannot reach server, check your connection');
-      }
-      throw AuthException('Registration failed: $e');
+    final cleanName = name.trim();
+    final cleanEmail = email.trim();
+    if (cleanName.length < 2) {
+      throw const AuthException('Full name must be at least 2 characters.');
     }
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      throw const AuthException('Please enter a valid email address.');
+    }
+    if (password.length < 8) {
+      throw const AuthException('Password must be at least 8 characters.');
+    }
+
+    final res = await ApiClient.requestDetailed(
+      ApiEndpoints.register,
+      method: 'POST',
+      body: {
+        'fullName': cleanName,
+        'email': cleanEmail,
+        'password': password,
+        'role': role,
+        if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+        if (inviteToken != null && inviteToken.trim().isNotEmpty) 'inviteToken': inviteToken.trim(),
+      },
+    );
+
+    if (!res.isSuccess) {
+      final code = res.data is Map ? res.data['error']?.toString() : null;
+      String message = res.errorMessage ?? 'Registration failed. Please check your details.';
+      if (res.statusCode == 409 || code == 'email_exists') {
+        message = 'An account with this email address already exists.';
+      }
+      throw AuthException(
+        message,
+        code: code,
+        statusCode: res.statusCode.toString(),
+      );
+    }
+
+    lastRegistrationRequiresConfirmation = false;
+    return true;
   }
 
-  /// Initialize all per-user services after a real login
   static Future<void> initUserData() async {
-    try {
-      await SyncQueueService.init();
-      await FamilyService.init();
-      await MedicineService.init();
-      await AppointmentService.init();
-      await RecordService.init();
-      await VitalsService.init();
-      await ActivityService.init();
-      await SupportTicketService.init();
-      await FamilyChatService.init();
-      await ShakeDetectorService.init();
-    } catch (e) {
-      debugPrint('AuthService: initUserData error: $e');
-    }
+    await SyncQueueService.init();
+    await Future.wait([
+      ActivityService.init(),
+      FamilyService.init(),
+      MedicineService.init(),
+      AppointmentService.init(),
+      RecordService.init(),
+      VitalsService.init(),
+      FamilyChatService.init(),
+      SupportTicketService.init(),
+      NotificationService.fetchServerNotifications(),
+      ShakeDetectorService.init(),
+    ]);
+    await NotificationService.rescheduleAll();
+    unawaited(RealtimeSyncService.init());
   }
 
-  /// Wipe all per-user local data, queues, and notifiers so the next account starts clean
-  static Future<void> clearUserData() async {
-    try {
-      await FamilyService.clearData();
-      await MedicineService.clearData();
-      await AppointmentService.clearData();
-      await RecordService.clearData();
-      await VitalsService.clearData();
-      await ActivityService.clearData();
-      await SupportTicketService.clearData();
-      await FamilyChatService.clearData();
-      await SyncQueueService.clearData();
-      await ShakeDetectorService.clearData();
-      await NotificationService.cancelAll();
-    } catch (e) {
-      debugPrint('AuthService: clearUserData error: $e');
-    }
+  static Future<void> clearUserData({bool deleteStorage = true}) async {
+    unawaited(RealtimeSyncService.disconnect());
+    await Future.wait([
+      SyncQueueService.clearData(deleteStorage: deleteStorage),
+      FamilyService.clearData(deleteStorage: deleteStorage),
+      MedicineService.clearData(deleteStorage: deleteStorage),
+      AppointmentService.clearData(deleteStorage: deleteStorage),
+      RecordService.clearData(deleteStorage: deleteStorage),
+      VitalsService.clearData(deleteStorage: deleteStorage),
+      ActivityService.clearData(deleteStorage: deleteStorage),
+      FamilyChatService.clearData(deleteStorage: deleteStorage),
+      SupportTicketService.clearData(deleteStorage: deleteStorage),
+      ShakeDetectorService.clearData(deleteStorage: deleteStorage),
+    ]);
   }
 
-  /// Clear session and wipe all user data
-  static Future<void> clearSession() async {
-    if (SupabaseConfig.isConfigured) {
+  static Future<void> signOut({bool keepLocalData = true, String? reasonMessage}) async {
+    unawaited(RealtimeSyncService.disconnect());
+    SyncQueueService.stopPeriodicSync();
+    final refreshToken = await _getRefreshToken();
+    final accessToken = await getSessionToken();
+
+    if (keepLocalData && ApiClient.baseUrl.isNotEmpty && accessToken != null) {
       try {
-        await SupabaseConfig.client.auth.signOut();
+        await SyncQueueService.processQueue()
+            .timeout(const Duration(seconds: 6), onTimeout: () {});
       } catch (e) {
-        debugPrint('AuthService: Supabase signOut error: $e');
+        debugPrint('AuthService.signOut: queue flush timeout/error: $e');
       }
     }
 
-    await clearUserData();
+    if (ApiClient.baseUrl.isNotEmpty && refreshToken != null && refreshToken.isNotEmpty) {
+      unawaited(
+        ApiClient.requestDetailed(
+          ApiEndpoints.logout,
+          method: 'POST',
+          body: {'refreshToken': refreshToken},
+        ).catchError((_) => const ApiResponse(statusCode: 0)),
+      );
+    }
 
+    if (reasonMessage != null && reasonMessage.isNotEmpty) {
+      ApiClient.lastErrorNotifier.value = reasonMessage;
+    }
+
+    if (!keepLocalData) {
+      await removeLocalData();
+    } else {
+      await clearSession();
+    }
+  }
+
+  static Future<void> removeLocalData() async {
+    await clearUserData(deleteStorage: true);
+    await clearSession();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_keyIsLoggedIn);
+    await prefs.remove(_keyHasAccountOnDevice);
     await prefs.remove(_keyUserId);
-    await prefs.remove(_keySessionToken);
+    await prefs.remove(_keyUserEmail);
     await prefs.remove(_keyUserName);
     await prefs.remove(_keyUserRole);
-    await prefs.remove(_keyLastLogin);
+    await prefs.remove(_keyUserAvatar);
+    await prefs.remove(_keyUserPhone);
+    await prefs.remove(_keyUserDob);
+    await prefs.remove(_keyUserGender);
+    await prefs.remove(_keyUserCity);
+    await prefs.remove(_keyUserCreatedAt);
+    await prefs.remove(_keyHouseholdId);
+  }
 
+  static Future<void> clearSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyIsLoggedIn, false);
+    await prefs.remove(_keySessionToken);
+    await prefs.remove(_keyRefreshToken);
+    await prefs.remove(_keyHouseholdId);
     try {
       await _secureStorage.delete(key: _keySecureSessionToken);
+      await _secureStorage.delete(key: _keySecureRefreshToken);
     } catch (e) {
-      debugPrint('AuthService: error deleting secure token: $e');
+      debugPrint('AuthService: secure storage clear error: $e');
     }
 
-    final rememberMe = prefs.getBool(_keyRememberMe) ?? false;
-    if (!rememberMe) {
-      await prefs.remove(_keyUserEmail);
-      await prefs.remove(_keyRememberMe);
+    SyncQueueService.resetMemory();
+    FamilyService.resetMemory();
+    MedicineService.resetMemory();
+    AppointmentService.resetMemory();
+    RecordService.resetMemory();
+    VitalsService.resetMemory();
+    ActivityService.resetMemory();
+    FamilyChatService.resetMemory();
+    SupportTicketService.resetMemory();
+    ShakeDetectorService.resetMemory();
+    unawaited(NotificationService.cancelAll());
+
+    currentUserNotifier.value = _emptyUser;
+  }
+
+  static Future<void> sendPasswordResetOtp(String email) async {
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      throw const AuthException('Please enter a valid email address.');
+    }
+    if (ApiClient.baseUrl.isEmpty) {
+      throw const AuthException('Server address is not configured.');
     }
 
-    currentUserNotifier.value = const UserModel(
-      id: '',
-      name: '',
-      email: '',
-      role: '',
+    final res = await ApiClient.requestDetailed(
+      ApiEndpoints.forgotPassword,
+      method: 'POST',
+      body: {'email': cleanEmail},
+      timeout: const Duration(seconds: 25),
     );
+    if (!res.isSuccess) {
+      final rateLimit = AuthRateLimitHelper.parseRateLimit(
+        message: res.errorMessage,
+        statusCode: res.statusCode.toString(),
+      );
+      if (rateLimit != null) throw rateLimit;
+      throw AuthException(
+        res.errorMessage ?? 'Unable to send verification code.',
+        statusCode: res.statusCode.toString(),
+      );
+    }
+  }
+
+  static Future<void> verifyPasswordResetOtp(String email, String token) async {
+    final cleanEmail = email.trim();
+    final cleanToken = token.trim();
+    if (cleanToken.length != AppConfig.otpLength) {
+      throw AuthException('Please enter the full ${AppConfig.otpLength}-digit code.');
+    }
+    if (ApiClient.baseUrl.isEmpty) {
+      throw const AuthException('Server address is not configured.');
+    }
+
+    final res = await ApiClient.requestDetailed(
+      ApiEndpoints.verifyResetCode,
+      method: 'POST',
+      body: {'email': cleanEmail, 'code': cleanToken},
+      timeout: const Duration(seconds: 30),
+    );
+    if (!res.isSuccess || res.data is! Map) {
+      throw AuthException(
+        res.errorMessage ?? 'Invalid or expired verification code.',
+        statusCode: res.statusCode.toString(),
+      );
+    }
+    _pendingResetToken = res.data['resetToken']?.toString();
+  }
+
+  static Future<void> updatePasswordAfterOtp(String newPassword) async {
+    if (ApiClient.baseUrl.isEmpty) {
+      throw const AuthException('Server address is not configured.');
+    }
+    if (_pendingResetToken == null || _pendingResetToken!.isEmpty) {
+      throw const AuthException('Reset session expired. Request a new code.');
+    }
+
+    final res = await ApiClient.requestDetailed(
+      ApiEndpoints.resetPassword,
+      method: 'POST',
+      body: {'resetToken': _pendingResetToken, 'newPassword': newPassword},
+      timeout: const Duration(seconds: 30),
+    );
+    if (!res.isSuccess) {
+      throw AuthException(
+        res.errorMessage ?? 'Unable to reset password.',
+        statusCode: res.statusCode.toString(),
+      );
+    }
+    _pendingResetToken = null;
+  }
+
+  static Future<UserModel> updateProfile({
+    required String name,
+    String? phone,
+    DateTime? dateOfBirth,
+    String? gender,
+    String? city,
+    String? avatarUrl,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.length < 2 || cleanName.length > 100) {
+      throw const AuthException('Full name must be between 2 and 100 characters.');
+    }
+
+    final res = await ApiClient.requestDetailed(
+      ApiEndpoints.me,
+      method: 'PUT',
+      body: {
+        'fullName': cleanName,
+        'phone': (phone ?? currentUser.phone ?? '').trim(),
+      },
+    );
+
+    if (!res.isSuccess && !res.isNetworkError) {
+      throw AuthException(res.errorMessage ?? 'Unable to update profile.');
+    }
+
+    final updated = currentUser.copyWith(
+      name: cleanName,
+      phone: phone ?? currentUser.phone,
+      dateOfBirth: dateOfBirth ?? currentUser.dateOfBirth,
+      gender: gender ?? currentUser.gender,
+      city: city ?? currentUser.city,
+      avatarUrl: avatarUrl ?? currentUser.avatarUrl,
+    );
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyUserName, updated.name);
+    if (updated.phone != null) await prefs.setString(_keyUserPhone, updated.phone!);
+    if (updated.dateOfBirth != null) await prefs.setString(_keyUserDob, updated.dateOfBirth!.toIso8601String());
+    if (updated.gender != null) await prefs.setString(_keyUserGender, updated.gender!);
+    if (updated.city != null) await prefs.setString(_keyUserCity, updated.city!);
+    if (updated.avatarUrl != null) await prefs.setString(_keyUserAvatar, updated.avatarUrl!);
+
+    await _cacheProfileLocally(updated);
+    currentUserNotifier.value = updated;
+    return updated;
+  }
+
+  static Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    if (ApiClient.baseUrl.isEmpty) {
+      throw const AuthException('Cannot connect to server. Check your server URL.');
+    }
+    final res = await ApiClient.requestDetailed(
+      ApiEndpoints.changePassword,
+      method: 'POST',
+      body: {
+        'currentPassword': currentPassword,
+        'newPassword': newPassword,
+      },
+    );
+    if (!res.isSuccess) {
+      throw AuthException(res.errorMessage ?? 'Unable to change password.');
+    }
   }
 }

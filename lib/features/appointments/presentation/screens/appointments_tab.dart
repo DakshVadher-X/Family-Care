@@ -8,6 +8,8 @@ import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/services/language_service.dart';
 import 'package:familycare/services/notification_service.dart';
 import 'package:familycare/services/auth_service.dart';
+import 'package:familycare/services/sync_queue_service.dart';
+import 'package:familycare/core/utils/id_utils.dart';
 
 class AppointmentsTab extends StatefulWidget {
   const AppointmentsTab({super.key});
@@ -126,396 +128,14 @@ class _AppointmentsTabState extends State<AppointmentsTab>
   }
 
   void _showBookConsultationSheet() {
-    final doctorCtrl = TextEditingController(text: 'Dr. Sarah Lin');
-    final addressCtrl = TextEditingController(
-      text: 'Metropolitan Medical Tower, Suite 105',
-    );
-    const specialtyList = [
-      'General Medicine',
-      'Cardiology',
-      'Pediatrics',
-      'Dermatology',
-      'Neurology',
-      'Orthopedics',
-      'Ophthalmology',
-    ];
-    String specialty = specialtyList.first;
-
-    final availableMembers = FamilyService.uniqueMemberNames();
-    if (availableMembers.isEmpty) {
-      final currentUserName = AuthService.currentUser.name.trim();
-      availableMembers.add(
-        currentUserName.isNotEmpty ? currentUserName : 'Family Member',
-      );
-    }
-    String memberTarget = availableMembers.first;
-
-    DateTime chosenDate = DateTime.now().add(const Duration(days: 2));
-    TimeOfDay chosenTime = const TimeOfDay(hour: 10, minute: 30);
-    const reminderList = [
-      '15 minutes before',
-      '1 hour before',
-      '2 hours before',
-      '1 day before',
-      'Morning of visit (8:00 AM)',
-    ];
-    String selectedReminder = '1 day before';
-    const channelList = ['Notification', 'Buzzer', 'Message'];
-    String selectedChannel = 'Notification';
-
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final isDark = Theme.of(ctx).brightness == Brightness.dark;
-        return StatefulBuilder(
-          builder: (sheetCtx, setModalState) {
-            final formattedDateTimeStr =
-                '${_formatDisplayDate(chosenDate)}, ${chosenTime.format(sheetCtx)}';
-
-            return Container(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 20,
-                bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
-              ),
-              decoration: BoxDecoration(
-                color: isDark ? AppColors.darkCard : AppColors.lightCard,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(24),
-                ),
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.grey.withValues(alpha: 0.3),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Row(
-                      children: [
-                        Icon(
-                          Icons.calendar_month_rounded,
-                          color: AppColors.primaryBlue,
-                        ),
-                        SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Book Consultation & Reminder',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Schedule appointments and configure automated multi-channel health reminders.',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
-                    ),
-                    const SizedBox(height: 14),
-
-                    TextField(
-                      controller: doctorCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Doctor Name',
-                        prefixIcon: Icon(Icons.person_pin_rounded),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: specialtyList.contains(specialty)
-                          ? specialty
-                          : specialtyList.first,
-                      items: specialtyList
-                          .map(
-                            (s) => DropdownMenuItem(value: s, child: Text(s)),
-                          )
-                          .toList(),
-                      onChanged: (val) => setModalState(
-                        () => specialty = val ?? specialtyList.first,
-                      ),
-                      decoration: const InputDecoration(labelText: 'Specialty'),
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: availableMembers.contains(memberTarget)
-                          ? memberTarget
-                          : availableMembers.first,
-                      items: availableMembers
-                          .map(
-                            (m) => DropdownMenuItem(value: m, child: Text(m)),
-                          )
-                          .toList(),
-                      onChanged: (val) => setModalState(
-                        () => memberTarget = val ?? availableMembers.first,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: 'Family Member',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Interactive Date & Time Pickers
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 12,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            onPressed: () async {
-                              final picked = await showDatePicker(
-                                context: sheetCtx,
-                                initialDate: chosenDate,
-                                firstDate: DateTime.now(),
-                                lastDate: DateTime.now().add(
-                                  const Duration(days: 365),
-                                ),
-                              );
-                              if (picked != null) {
-                                setModalState(() => chosenDate = picked);
-                              }
-                            },
-                            icon: const Icon(
-                              Icons.calendar_today_rounded,
-                              size: 16,
-                              color: AppColors.primaryBlue,
-                            ),
-                            label: Text(
-                              _formatDisplayDate(chosenDate),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 12,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            onPressed: () async {
-                              final picked = await showTimePicker(
-                                context: sheetCtx,
-                                initialTime: chosenTime,
-                              );
-                              if (picked != null) {
-                                setModalState(() => chosenTime = picked);
-                              }
-                            },
-                            icon: const Icon(
-                              Icons.access_time_rounded,
-                              size: 16,
-                              color: AppColors.secondaryTeal,
-                            ),
-                            label: Text(
-                              chosenTime.format(sheetCtx),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Appointment Reminder Interval Selector
-                    DropdownButtonFormField<String>(
-                      initialValue: reminderList.contains(selectedReminder)
-                          ? selectedReminder
-                          : reminderList.first,
-                      decoration: const InputDecoration(
-                        labelText: 'Reminder Alert Schedule',
-                        prefixIcon: Icon(
-                          Icons.alarm_on_rounded,
-                          color: AppColors.secondaryTeal,
-                        ),
-                      ),
-                      items: reminderList.map((r) {
-                        return DropdownMenuItem(
-                          value: r,
-                          child: Text(
-                            r == '1 day before'
-                                ? '1 day before (Recommended)'
-                                : r,
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (val) => setModalState(
-                        () => selectedReminder = val ?? reminderList.first,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Multi-Channel Reminder Selector (Push Notification, Audio Buzzer, SMS/WhatsApp Message)
-                    DropdownButtonFormField<String>(
-                      initialValue: channelList.contains(selectedChannel)
-                          ? selectedChannel
-                          : channelList.first,
-                      decoration: const InputDecoration(
-                        labelText: 'Reminder Delivery Channel',
-                        prefixIcon: Icon(
-                          Icons.cell_tower_rounded,
-                          color: AppColors.primaryBlue,
-                        ),
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'Notification',
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.notifications_active_rounded,
-                                size: 16,
-                                color: AppColors.primaryBlue,
-                              ),
-                              SizedBox(width: 8),
-                              Text('Push Notification Alert'),
-                            ],
-                          ),
-                        ),
-                        DropdownMenuItem(
-                          value: 'Buzzer',
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.volume_up_rounded,
-                                size: 16,
-                                color: Color(0xFFF59E0B),
-                              ),
-                              SizedBox(width: 8),
-                              Text('Audio Buzzer / Chime'),
-                            ],
-                          ),
-                        ),
-                        DropdownMenuItem(
-                          value: 'Message',
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.chat_rounded,
-                                size: 16,
-                                color: Color(0xFF25D366),
-                              ),
-                              SizedBox(width: 8),
-                              Text('SMS / WhatsApp Message'),
-                            ],
-                          ),
-                        ),
-                      ],
-                      onChanged: (val) => setModalState(
-                        () => selectedChannel = val ?? 'Notification',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    TextField(
-                      controller: addressCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Clinic / Hospital Address',
-                        prefixIcon: Icon(Icons.location_on_outlined),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-
-                    SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primaryBlue,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                        onPressed: () async {
-                          if (doctorCtrl.text.trim().isNotEmpty) {
-                            final messenger = ScaffoldMessenger.of(context);
-                            final nav = Navigator.of(sheetCtx);
-                            final docName = doctorCtrl.text.trim();
-                            await AppointmentService.addAppointment(
-                              AppointmentModel(
-                                id: 'apt-${DateTime.now().millisecondsSinceEpoch}',
-                                doctorName: docName,
-                                specialty: specialty,
-                                dateTime: formattedDateTimeStr,
-                                clinicAddress: addressCtrl.text.trim(),
-                                status: 'UPCOMING',
-                                memberTarget: memberTarget,
-                                reminder: selectedReminder,
-                                reminderChannel: selectedChannel,
-                                scheduledAt: DateTime(
-                                  chosenDate.year,
-                                  chosenDate.month,
-                                  chosenDate.day,
-                                  chosenTime.hour,
-                                  chosenTime.minute,
-                                ),
-                              ),
-                            );
-                            if (mounted) {
-                              nav.pop();
-                              DeviceUtils.hapticLight();
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Booked with $docName. Reminder: $selectedReminder via $selectedChannel',
-                                  ),
-                                  backgroundColor: AppColors.success,
-                                ),
-                              );
-                            }
-                          }
-                        },
-                        child: const Text(
-                          'Confirm Booking & Reminder',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+      builder: (ctx) => const _BookConsultationSheet(),
     );
   }
+
 
   Widget _buildCalendarStrip(Color textColor, Color subtextColor, bool isDark) {
     final now = DateTime.now();
@@ -1131,8 +751,10 @@ class _AppointmentsTabState extends State<AppointmentsTab>
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        onPressed: () =>
-                            DeviceUtils.makePhoneCall(context, apt.phone),
+                        onPressed: apt.phone.trim().isNotEmpty
+                            ? () =>
+                                DeviceUtils.makePhoneCall(context, apt.phone)
+                            : null,
                         icon: const Icon(Icons.phone_rounded, size: 14),
                         label: Text(
                           'call_clinic'.tr,
@@ -1237,6 +859,445 @@ class _AppointmentsTabState extends State<AppointmentsTab>
           },
         );
       },
+    );
+  }
+}
+
+class _BookConsultationSheet extends StatefulWidget {
+  const _BookConsultationSheet();
+
+  @override
+  State<_BookConsultationSheet> createState() => _BookConsultationSheetState();
+}
+
+class _BookConsultationSheetState extends State<_BookConsultationSheet> {
+  late final TextEditingController _doctorCtrl;
+  late final TextEditingController _addressCtrl;
+
+  static const _specialtyList = [
+    'General Medicine',
+    'Cardiology',
+    'Pediatrics',
+    'Dermatology',
+    'Neurology',
+    'Orthopedics',
+    'Ophthalmology',
+  ];
+  late String _specialty;
+
+  late final List<String> _availableMembers;
+  late String _memberTarget;
+
+  late DateTime _chosenDate;
+  late TimeOfDay _chosenTime;
+  static const _reminderList = [
+    '15 minutes before',
+    '1 hour before',
+    '2 hours before',
+    '1 day before',
+    'Morning of visit (8:00 AM)',
+  ];
+  String _selectedReminder = '1 day before';
+  static const _channelList = ['Notification', 'Buzzer', 'Message'];
+  String _selectedChannel = 'Notification';
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _doctorCtrl = TextEditingController(text: 'Dr. Sarah Lin');
+    _addressCtrl = TextEditingController(
+      text: 'Metropolitan Medical Tower, Suite 105',
+    );
+    _specialty = _specialtyList.first;
+    _availableMembers = FamilyService.uniqueMemberNames();
+    if (_availableMembers.isEmpty) {
+      final currentUserName = AuthService.currentUser.name.trim();
+      _availableMembers.add(
+        currentUserName.isNotEmpty ? currentUserName : 'Family Member',
+      );
+    }
+    _memberTarget = _availableMembers.first;
+    _chosenDate = DateTime.now().add(const Duration(days: 2));
+    _chosenTime = const TimeOfDay(hour: 10, minute: 30);
+  }
+
+  @override
+  void dispose() {
+    _doctorCtrl.dispose();
+    _addressCtrl.dispose();
+    super.dispose();
+  }
+
+  String _formatDisplayDate(DateTime d) {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${months[d.month - 1]} ${d.day}, ${d.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final formattedDateTimeStr =
+        '${_formatDisplayDate(_chosenDate)}, ${_chosenTime.format(context)}';
+
+    return Container(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkCard : AppColors.lightCard,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(24),
+        ),
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.withValues(alpha: 0.3),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Row(
+              children: [
+                Icon(
+                  Icons.calendar_month_rounded,
+                  color: AppColors.primaryBlue,
+                ),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Book Consultation & Reminder',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Schedule appointments and configure automated multi-channel health reminders.',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 14),
+
+            TextField(
+              controller: _doctorCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Doctor Name',
+                prefixIcon: Icon(Icons.person_pin_rounded),
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _specialtyList.contains(_specialty)
+                  ? _specialty
+                  : _specialtyList.first,
+              items: _specialtyList
+                  .map(
+                    (s) => DropdownMenuItem(value: s, child: Text(s)),
+                  )
+                  .toList(),
+              onChanged: (val) => setState(
+                () => _specialty = val ?? _specialtyList.first,
+              ),
+              decoration: const InputDecoration(labelText: 'Specialty'),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _availableMembers.contains(_memberTarget)
+                  ? _memberTarget
+                  : _availableMembers.first,
+              items: _availableMembers
+                  .map(
+                    (m) => DropdownMenuItem(value: m, child: Text(m)),
+                  )
+                  .toList(),
+              onChanged: (val) => setState(
+                () => _memberTarget = val ?? _availableMembers.first,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Family Member',
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Interactive Date & Time Pickers
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: _chosenDate,
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime.now().add(
+                          const Duration(days: 365),
+                        ),
+                      );
+                      if (picked != null) {
+                        setState(() => _chosenDate = picked);
+                      }
+                    },
+                    icon: const Icon(
+                      Icons.calendar_today_rounded,
+                      size: 16,
+                      color: AppColors.primaryBlue,
+                    ),
+                    label: Text(
+                      _formatDisplayDate(_chosenDate),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final picked = await showTimePicker(
+                        context: context,
+                        initialTime: _chosenTime,
+                      );
+                      if (picked != null) {
+                        setState(() => _chosenTime = picked);
+                      }
+                    },
+                    icon: const Icon(
+                      Icons.access_time_rounded,
+                      size: 16,
+                      color: AppColors.secondaryTeal,
+                    ),
+                    label: Text(
+                      _chosenTime.format(context),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Dynamic reminder selector
+            DropdownButtonFormField<String>(
+              initialValue: _reminderList.contains(_selectedReminder)
+                  ? _selectedReminder
+                  : _reminderList[3],
+              items: _reminderList
+                  .map(
+                    (r) => DropdownMenuItem(value: r, child: Text(r)),
+                  )
+                  .toList(),
+              onChanged: (val) => setState(
+                () => _selectedReminder = val ?? '1 day before',
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Proactive Alert Timing',
+                prefixIcon: Icon(Icons.notifications_active_outlined),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Alarm trigger method
+            DropdownButtonFormField<String>(
+              initialValue: _channelList.contains(_selectedChannel)
+                  ? _selectedChannel
+                  : _channelList.first,
+              decoration: const InputDecoration(
+                labelText: 'Alert Method',
+                prefixIcon: Icon(Icons.volume_up_outlined),
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: 'Notification',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.notifications_outlined,
+                        size: 16,
+                        color: AppColors.primaryBlue,
+                      ),
+                      SizedBox(width: 8),
+                      Text('Push Notification'),
+                    ],
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: 'Buzzer',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.alarm_rounded,
+                        size: 16,
+                        color: AppColors.warning,
+                      ),
+                      SizedBox(width: 8),
+                      Text('High-Priority Sound / Buzzer'),
+                    ],
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: 'Message',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.chat_rounded,
+                        size: 16,
+                        color: Color(0xFF25D366),
+                      ),
+                      SizedBox(width: 8),
+                      Text('SMS / WhatsApp Message'),
+                    ],
+                  ),
+                ),
+              ],
+              onChanged: (val) => setState(
+                () => _selectedChannel = val ?? 'Notification',
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            TextField(
+              controller: _addressCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Clinic / Hospital Address',
+                prefixIcon: Icon(Icons.location_on_outlined),
+              ),
+            ),
+            const SizedBox(height: 20),
+
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primaryBlue,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: _isSaving
+                    ? null
+                    : () async {
+                        if (_doctorCtrl.text.trim().isNotEmpty) {
+                          setState(() => _isSaving = true);
+                          final messenger = ScaffoldMessenger.of(context);
+                          final nav = Navigator.of(context);
+                          final docName = _doctorCtrl.text.trim();
+                          final success =
+                              await AppointmentService.addAppointment(
+                            AppointmentModel(
+                              id: IdUtils.newUuid(),
+                              doctorName: docName,
+                              specialty: _specialty,
+                              dateTime: formattedDateTimeStr,
+                              clinicAddress: _addressCtrl.text.trim().isEmpty
+                                  ? 'Clinic Room 3, Apollo Hospital'
+                                  : _addressCtrl.text.trim(),
+                              status: 'Upcoming',
+                              memberTarget: _memberTarget,
+                              reminder: _selectedReminder,
+                              reminderChannel: _selectedChannel,
+                            ),
+                          );
+                          if (mounted) {
+                            if (success) {
+                              nav.pop();
+                              DeviceUtils.hapticLight();
+                              final msg = SyncQueueService.lastOperationQueuedOffline
+                                  ? 'Saved on this device. Will upload when possible.'
+                                  : 'Booked with $docName. Reminder: $_selectedReminder via $_selectedChannel';
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(msg),
+                                  backgroundColor: AppColors.success,
+                                ),
+                              );
+                            } else {
+                              setState(() => _isSaving = false);
+                              messenger.showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Could not save. Please try again.',
+                                  ),
+                                ),
+                              );
+                            }
+                          }
+                        }
+                      },
+                child: _isSaving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text(
+                        'Confirm Booking & Reminder',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

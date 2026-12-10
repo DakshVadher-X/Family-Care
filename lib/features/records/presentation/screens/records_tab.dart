@@ -2,7 +2,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:local_auth/local_auth.dart';
 import 'package:familycare/core/constants/app_colors.dart';
 import 'package:familycare/core/utils/device_utils.dart';
 import 'package:familycare/models/health_record_model.dart';
@@ -13,6 +12,7 @@ import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/widgets/ai_prescription_scanner_modal.dart';
 import 'package:familycare/services/language_service.dart';
 import 'package:familycare/services/auth_service.dart';
+import 'package:familycare/services/sync_queue_service.dart';
 
 class RecordsTab extends StatefulWidget {
   const RecordsTab({super.key});
@@ -49,9 +49,10 @@ class _RecordsTabState extends State<RecordsTab> {
     }
   }
 
-  void _showUploadModal() {
+  void _showUploadModal() async {
     final titleCtrl = TextEditingController();
-    const categories = [
+    try {
+      const categories = [
       'Lab Reports',
       'Prescriptions',
       'Discharge Summaries',
@@ -68,7 +69,7 @@ class _RecordsTabState extends State<RecordsTab> {
     }
     String memberTarget = availableMembers.first;
 
-    showModalBottomSheet(
+    await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -321,6 +322,9 @@ class _RecordsTabState extends State<RecordsTab> {
         );
       },
     );
+    } finally {
+      titleCtrl.dispose();
+    }
   }
 
   Widget _buildUploadSourceBtn(
@@ -507,7 +511,7 @@ class _RecordsTabState extends State<RecordsTab> {
                   ),
                 );
 
-                await RecordService.saveRealFileRecord(
+                final saved = await RecordService.saveRealFileRecord(
                   title: title,
                   category: category,
                   memberName: member,
@@ -516,13 +520,28 @@ class _RecordsTabState extends State<RecordsTab> {
                 );
 
                 if (mounted) {
-                  DeviceUtils.hapticSuccess();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('"$title" safely saved in Vault!'),
-                      backgroundColor: AppColors.success,
-                    ),
+                  final existsInVault = RecordService.currentRecords.any(
+                    (r) => r.id == saved.id,
                   );
+                  if (existsInVault) {
+                    DeviceUtils.hapticSuccess();
+                    final msg = SyncQueueService.lastOperationQueuedOffline
+                        ? 'Saved on this device. Will upload when possible.'
+                        : '"$title" safely saved in Vault!';
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(msg),
+                        backgroundColor: AppColors.success,
+                      ),
+                    );
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Failed to save "$title". Please try again.'),
+                        backgroundColor: AppColors.danger,
+                      ),
+                    );
+                  }
                 }
               },
               child: const Text('Confirm & Save'),
@@ -566,14 +585,15 @@ class _RecordsTabState extends State<RecordsTab> {
     _showPinUnlockDialog(record);
   }
 
-  void _showPinSetupDialog(HealthRecordModel record) {
+  void _showPinSetupDialog(HealthRecordModel record) async {
     final pin1Ctrl = TextEditingController();
     final pin2Ctrl = TextEditingController();
-    String? errorText;
+    try {
+      String? errorText;
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
+      await showDialog(
+        context: context,
+        barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
           final isDark = Theme.of(ctx).brightness == Brightness.dark;
@@ -683,14 +703,19 @@ class _RecordsTabState extends State<RecordsTab> {
         },
       ),
     );
+    } finally {
+      pin1Ctrl.dispose();
+      pin2Ctrl.dispose();
+    }
   }
 
-  void _showPinUnlockDialog(HealthRecordModel record) {
+  void _showPinUnlockDialog(HealthRecordModel record) async {
     final pinCtrl = TextEditingController();
-    String? errorText;
+    try {
+      String? errorText;
 
-    showDialog(
-      context: context,
+      await showDialog(
+        context: context,
       builder: (bioCtx) => StatefulBuilder(
         builder: (bioCtx, setDialogState) {
           final isDark = Theme.of(bioCtx).brightness == Brightness.dark;
@@ -740,105 +765,8 @@ class _RecordsTabState extends State<RecordsTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Accessing confidential PDF: "${record.title}". Authenticate with biometrics or PIN:',
+                    'Accessing confidential PDF: "${record.title}". Enter your Vault PIN:',
                     style: const TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 16),
-                  Center(
-                    child: InkWell(
-                      onTap: () async {
-                        try {
-                          final auth = LocalAuthentication();
-                          final canCheck =
-                              await auth.canCheckBiometrics ||
-                              await auth.isDeviceSupported();
-                          if (canCheck) {
-                            final didAuth = await auth.authenticate(
-                              localizedReason:
-                                  'Scan fingerprint or face to view clinical record',
-                            );
-                            if (didAuth && bioCtx.mounted) {
-                              DeviceUtils.hapticSuccess();
-                              Navigator.pop(bioCtx);
-                              if (mounted) {
-                                _showRecordPreview(record);
-                              }
-                            }
-                          } else {
-                            setDialogState(
-                              () => errorText =
-                                  'Biometrics not available on this device',
-                            );
-                          }
-                        } catch (e) {
-                          setDialogState(
-                            () => errorText = 'Biometric authentication failed',
-                          );
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(40),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 12,
-                        ),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [
-                              AppColors.primaryBlue,
-                              AppColors.secondaryTeal,
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(30),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppColors.primaryBlue.withValues(
-                                alpha: 0.3,
-                              ),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.fingerprint_rounded,
-                              color: Colors.white,
-                              size: 22,
-                            ),
-                            SizedBox(width: 8),
-                            Text(
-                              'Scan Fingerprint / Face ID',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Row(
-                    children: [
-                      Expanded(child: Divider()),
-                      Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 8),
-                        child: Text(
-                          'OR PIN',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      Expanded(child: Divider()),
-                    ],
                   ),
                   const SizedBox(height: 8),
                   TextField(
@@ -905,12 +833,16 @@ class _RecordsTabState extends State<RecordsTab> {
         },
       ),
     );
+    } finally {
+      pinCtrl.dispose();
+    }
   }
 
-  void _showEditRecordDialog(HealthRecordModel record) {
+  void _showEditRecordDialog(HealthRecordModel record) async {
     final titleCtrl = TextEditingController(text: record.title);
     final notesCtrl = TextEditingController(text: record.doctorNotes);
-    const categories = [
+    try {
+      const categories = [
       'Lab Reports',
       'Prescriptions',
       'Discharge Summaries',
@@ -931,7 +863,7 @@ class _RecordsTabState extends State<RecordsTab> {
         ? record.memberName
         : availableMembers.first;
 
-    showDialog(
+    await showDialog(
       context: context,
       builder: (ctx) {
         final isDark = Theme.of(ctx).brightness == Brightness.dark;
@@ -1038,6 +970,10 @@ class _RecordsTabState extends State<RecordsTab> {
         );
       },
     );
+    } finally {
+      titleCtrl.dispose();
+      notesCtrl.dispose();
+    }
   }
 
   void _confirmDeleteRecord(HealthRecordModel record) {
@@ -1054,7 +990,7 @@ class _RecordsTabState extends State<RecordsTab> {
             children: [
               Icon(Icons.delete_outline_rounded, color: AppColors.danger),
               SizedBox(width: 8),
-              Text('Delete Document?'),
+              Expanded(child: Text('Delete Document?')),
             ],
           ),
           content: Text(
@@ -1113,69 +1049,73 @@ class _RecordsTabState extends State<RecordsTab> {
               ),
             ],
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              StatusChip(label: record.category, color: AppColors.primaryBlue),
-              const SizedBox(height: 12),
-              Text(
-                'Patient: ${record.memberName}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                StatusChip(label: record.category, color: AppColors.primaryBlue),
+                const SizedBox(height: 12),
+                Text(
+                  'Patient: ${record.memberName}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
                 ),
-              ),
-              Text(
-                'Vault Date: ${record.date} • ${record.fileSize}',
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white12),
+                Text(
+                  'Vault Date: ${record.date} • ${record.fileSize}',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Clinical Findings & Doctor Audit:',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12,
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Clinical Findings & Doctor Audit:',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
                       ),
+                      const SizedBox(height: 6),
+                      Text(
+                        record.doctorNotes,
+                        style: const TextStyle(fontSize: 13, height: 1.4),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Row(
+                  children: [
+                    Icon(
+                      Icons.lock_rounded,
+                      size: 14,
+                      color: AppColors.secondaryTeal,
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      record.doctorNotes,
-                      style: const TextStyle(fontSize: 13, height: 1.4),
+                    SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        'Stored privately on this device',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.secondaryTeal,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 14),
-              const Row(
-                children: [
-                  Icon(
-                    Icons.lock_rounded,
-                    size: 14,
-                    color: AppColors.secondaryTeal,
-                  ),
-                  SizedBox(width: 4),
-                  Text(
-                    'Stored privately on this device',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.secondaryTeal,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
           actions: [
             if (record.localPath != null && record.localPath!.isNotEmpty)
@@ -1476,7 +1416,7 @@ class _RecordsTabState extends State<RecordsTab> {
                                     if (isPdf) ...[
                                       const SizedBox(width: 4),
                                       const Icon(
-                                        Icons.fingerprint_rounded,
+                                        Icons.lock_rounded,
                                         size: 14,
                                         color: AppColors.secondaryTeal,
                                       ),
@@ -1510,7 +1450,7 @@ class _RecordsTabState extends State<RecordsTab> {
                               size: 20,
                             ),
                             tooltip: isPdf
-                                ? 'Biometric Unlock & View'
+                                ? 'Unlock & View'
                                 : 'Preview Document',
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(

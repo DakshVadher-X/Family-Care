@@ -16,6 +16,22 @@ class FamilyMemberModel {
   final IconData icon;
   final String emergencyPhone;
 
+  /// Alias for the member's primary contact number.
+  String get contactNumber => emergencyPhone;
+
+  /// Validates a phone/contact number:
+  /// - Disallows alphabetic letters
+  /// - Requires 7 to 15 digits (E.164 standard)
+  /// - Allows international prefix '+' and standard separators
+  static bool isValidPhone(String phone) {
+    final trimmed = phone.trim();
+    if (trimmed.isEmpty) return false;
+    if (trimmed.contains(RegExp(r'[a-zA-Z]'))) return false;
+    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 7 || digits.length > 15) return false;
+    return RegExp(r'^\+?[0-9\s\-()]+$').hasMatch(trimmed);
+  }
+
   // Tracker Band & Wearable Telemetry
   final bool hasTrackerBand;
   final String? trackerBandModel;
@@ -44,7 +60,7 @@ class FamilyMemberModel {
     required this.metric,
     required this.color,
     required this.icon,
-    this.emergencyPhone = '+1 (555) 911-2048',
+    this.emergencyPhone = '',
     this.hasTrackerBand = false,
     this.trackerBandModel,
     this.batteryLevel = 88,
@@ -119,7 +135,7 @@ class FamilyMemberModel {
       age: (json['age'] is num)
           ? (json['age'] as num).toInt()
           : int.tryParse(json['age']?.toString() ?? '0') ?? 0,
-      bloodType: json['bloodType']?.toString() ?? 'O+',
+      bloodType: json['bloodType']?.toString() ?? '',
       condition: json['condition']?.toString() ?? 'None',
       allergies: (json['allergies'] is List)
           ? (json['allergies'] as List).map((e) => e.toString()).toList()
@@ -133,7 +149,11 @@ class FamilyMemberModel {
       metric: json['metric']?.toString() ?? 'Normal',
       color: parsedColor,
       icon: parsedIcon,
-      emergencyPhone: json['emergencyPhone']?.toString() ?? '',
+      emergencyPhone: json['contactNumber']?.toString() ??
+          json['emergencyPhone']?.toString() ??
+          json['emergency_phone']?.toString() ??
+          json['phone']?.toString() ??
+          '',
       hasTrackerBand: json['hasTrackerBand'] == true,
       trackerBandModel: json['trackerBandModel']?.toString(),
       batteryLevel: (json['batteryLevel'] is num)
@@ -173,6 +193,7 @@ class FamilyMemberModel {
       'color': color.toARGB32(),
       'icon': iconToKey(icon),
       'emergencyPhone': emergencyPhone,
+      'contactNumber': emergencyPhone,
       'hasTrackerBand': hasTrackerBand,
       'trackerBandModel': trackerBandModel,
       'batteryLevel': batteryLevel,
@@ -201,6 +222,7 @@ class FamilyMemberModel {
     Color? color,
     IconData? icon,
     String? emergencyPhone,
+    String? contactNumber,
     bool? hasTrackerBand,
     String? trackerBandModel,
     int? batteryLevel,
@@ -226,7 +248,7 @@ class FamilyMemberModel {
       metric: metric ?? this.metric,
       color: color ?? this.color,
       icon: icon ?? this.icon,
-      emergencyPhone: emergencyPhone ?? this.emergencyPhone,
+      emergencyPhone: contactNumber ?? emergencyPhone ?? this.emergencyPhone,
       hasTrackerBand: hasTrackerBand ?? this.hasTrackerBand,
       trackerBandModel: trackerBandModel ?? this.trackerBandModel,
       batteryLevel: batteryLevel ?? this.batteryLevel,

@@ -13,6 +13,7 @@ import 'package:familycare/features/family/presentation/screens/family_tab.dart'
 import 'package:familycare/models/user_model.dart';
 import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/language_service.dart';
+import 'package:familycare/core/utils/id_utils.dart';
 
 void main() {
   setUp(() async {
@@ -198,18 +199,19 @@ void main() {
     test('Adding a new family member makes them available immediately', () async {
       final initialCount = FamilyService.uniqueMemberNames().length;
 
-      const newMember = FamilyMemberModel(
-        id: 'mem-new-1',
+      final newMemberId = IdUtils.newUuid();
+      final newMember = FamilyMemberModel(
+        id: newMemberId,
         name: 'Sophia Davis',
         relation: 'Sister',
         age: 32,
         bloodType: 'B+',
         condition: 'None',
-        allergies: [],
+        allergies: const [],
         caregiver: 'Sarah Johnson',
         status: 'Active & Normal',
         metric: 'Normal',
-        color: Color(0xFF10B981),
+        color: const Color(0xFF10B981),
         icon: Icons.person_rounded,
       );
 
@@ -221,7 +223,7 @@ void main() {
       expect(updatedNames.contains('Sophia Davis'), isTrue);
 
       final fetched = FamilyService.getMemberByName('Sophia Davis');
-      expect(fetched?.id, 'mem-new-1');
+      expect(fetched?.id, newMemberId);
       expect(fetched?.relation, 'Sister');
     });
   });

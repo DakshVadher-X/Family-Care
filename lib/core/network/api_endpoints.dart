@@ -1,33 +1,70 @@
+/// Backend Spring Boot REST API endpoint constants.
 class ApiEndpoints {
-  // Auth
+  ApiEndpoints._();
+
+  // Public Health & Auth
+  static const String health = '/api/health';
   static const String login = '/api/auth/login';
   static const String register = '/api/auth/register';
-  static const String health = '/api/health';
+  static const String refresh = '/api/auth/refresh';
+  static const String logout = '/api/auth/logout';
+  static const String forgotPassword = '/api/auth/password/forgot';
+  static const String verifyResetCode = '/api/auth/password/verify';
+  static const String resetPassword = '/api/auth/password/reset';
 
-  // Family Members & Invites
-  static const String familyMembers = '/api/family-members';
-  static const String addFamilyMember = '/api/family-members/add';
-  static const String familyInvite = '/api/family/invite';
-  static const String familyJoin = '/api/family/join';
+  // User Profile & Password
+  static const String me = '/api/v1/me';
+  static const String changePassword = '/api/v1/me/password';
 
-  // Medicines
-  static const String medicines = '/api/medicines';
-  static const String addMedicine = '/api/medicines/add';
-  static const String scanMedicine = '/api/medicines/scan';
-  static String toggleMedicine(String id) =>
-      '/api/medicines/$id/toggle-status-api';
+  // Dashboard & Activity
+  static const String dashboard = '/api/v1/dashboard';
+  static const String activities = '/api/v1/activities';
+
+  // Family Members
+  static const String familyMembers = '/api/v1/family-members';
+  static String familyMemberById(String id) => '/api/v1/family-members/$id';
+
+  // Medicines & Dose Logs
+  static const String medicines = '/api/v1/medicines';
+  static String medicineById(String id) => '/api/v1/medicines/$id';
+  static String medicineTake(String id) => '/api/v1/medicines/$id/take';
+  static String medicineRestock(String id) => '/api/v1/medicines/$id/restock';
+  static String medicineActive(String id) => '/api/v1/medicines/$id/active';
 
   // Appointments
-  static const String appointments = '/api/appointments';
-  static const String addAppointment = '/api/appointments/add';
+  static const String appointments = '/api/v1/appointments';
+  static String appointmentById(String id) => '/api/v1/appointments/$id';
+  static String appointmentCancel(String id) => '/api/v1/appointments/$id/cancel';
+  static String appointmentComplete(String id) => '/api/v1/appointments/$id/complete';
 
-  // Records
-  static const String records = '/api/records';
-  static const String addRecord = '/api/records/add';
+  // Health Records & File Storage
+  static const String records = '/api/v1/records';
+  static String recordById(String id) => '/api/v1/records/$id';
+  static String recordFile(String id) => '/api/v1/records/$id/file';
 
-  // Support Desk & Emergency Integration
-  static const String supportTickets = '/api/support/tickets';
-  static const String emergencySos = '/api/emergency/sos';
-  static const String activeSessions = '/api/admin/active-sessions';
-  static const String vitals = '/api/vitals';
+  // Vital Readings
+  static const String vitals = '/api/v1/vitals';
+  static const String vitalsBatch = '/api/v1/vitals/batch';
+  static String vitalById(String id) => '/api/v1/vitals/$id';
+
+  // Family Chat
+  static const String chatMessages = '/api/v1/chat/messages';
+
+  // Notifications
+  static const String notifications = '/api/v1/notifications';
+  static String notificationRead(String id) => '/api/v1/notifications/$id/read';
+  static const String notificationsReadAll = '/api/v1/notifications/read-all';
+
+  // Support Tickets
+  static const String supportTickets = '/api/v1/support/tickets';
+  static String supportTicketById(String id) => '/api/v1/support/tickets/$id';
+  static String supportTicketReply(String id) => '/api/v1/support/tickets/$id/reply';
+  static String supportTicketReopen(String id) => '/api/v1/support/tickets/$id/reopen';
+
+  // Emergency SOS & Contacts
+  static const String emergencySos = '/api/v1/emergency/sos';
+  static const String emergencyEvents = '/api/v1/emergency/events';
+  static String emergencyEventCancel(String id) => '/api/v1/emergency/events/$id/cancel';
+  static const String emergencyContacts = '/api/v1/emergency/contacts';
+  static String emergencyContactById(String id) => '/api/v1/emergency/contacts/$id';
 }

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:familycare/core/config/supabase_config.dart';
 import 'package:familycare/core/constants/app_colors.dart';
 import 'package:familycare/core/network/api_client.dart';
 import 'package:familycare/core/utils/device_utils.dart';
@@ -17,6 +16,8 @@ import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/widgets/help_support_modal.dart';
 import 'package:familycare/widgets/language_selector_modal.dart';
 import 'package:familycare/widgets/offline_vault_sheet.dart';
+import 'package:familycare/services/sync_queue_service.dart';
+import 'package:familycare/features/profile/presentation/screens/profile_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -28,7 +29,6 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _notificationsEnabled = true;
   bool _alarmSound = true;
-  bool _biometricsEnabled = true;
   String _currentApiUrl = ApiClient.baseUrl;
 
   @override
@@ -38,32 +38,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _loadPrefs() async {
-    final bio = await AuthService.isBiometricsEnabled();
+    if (!mounted) return;
     setState(() {
-      _biometricsEnabled = bio;
       _notificationsEnabled = SettingsService.medicineAlarmsEnabled;
       _alarmSound = SettingsService.soundHapticsEnabled;
       _currentApiUrl = ApiClient.baseUrl;
     });
   }
 
-  void _showApiConfigDialog() {
+  void _showApiConfigDialog() async {
     final controller = TextEditingController(text: ApiClient.baseUrl);
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Row(
           children: [
             Icon(Icons.dns_rounded, color: AppColors.primaryBlue),
             SizedBox(width: 8),
-            Text('Backend API Endpoint'),
+            Expanded(
+              child: Text('Backend API Endpoint'),
+            ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             const Text(
               'Enter the address of your server.',
               style: TextStyle(fontSize: 12, color: Colors.grey),
@@ -81,6 +84,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ],
+          ),
         ),
         actions: [
           TextButton(
@@ -112,30 +116,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
+    } finally {
+      controller.dispose();
+    }
   }
 
-  void _showEmergencyContactDialog() {
+  void _showEmergencyContactDialog() async {
     final nameCtrl = TextEditingController(
       text: ShakeDetectorService.emergencyContactName,
     );
     final phoneCtrl = TextEditingController(
       text: ShakeDetectorService.emergencyPhoneNumber,
     );
-    showDialog(
-      context: context,
+    try {
+      await showDialog(
+        context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Row(
           children: [
             Icon(Icons.contact_phone_rounded, color: AppColors.danger),
             SizedBox(width: 8),
-            Text('Emergency SOS Contact'),
+            Expanded(
+              child: Text('Emergency SOS Contact'),
+            ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             const Text(
               'Set the contact name and phone number notified when emergency SOS or physical shake is triggered.',
               style: TextStyle(fontSize: 12, color: Colors.grey),
@@ -166,6 +177,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ],
+          ),
         ),
         actions: [
           TextButton(
@@ -201,9 +213,113 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
+    } finally {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+    }
+  }
+
+  Future<void> _proceedSignOut() async {
+    DeviceUtils.hapticHeavy();
+
+    // Smooth Locking Animation
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withValues(alpha: 0.8),
+      builder: (_) => Center(
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: AppColors.darkCard,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white12),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const FamilyCareLogo(size: 60),
+              const SizedBox(height: 16),
+              const Text(
+                'Locking Health Vault...',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Syncing queue and saving state',
+                style: TextStyle(
+                  color: Colors.grey.shade400,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await AuthService.signOut(keepLocalData: true);
+
+    if (mounted) {
+      Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+        PageRouteBuilder(
+          transitionDuration: const Duration(milliseconds: 500),
+          pageBuilder: (context, anim, secondaryAnimation) =>
+              const LoginScreen(),
+          transitionsBuilder:
+              (context, anim, secondaryAnimation, child) =>
+                  FadeTransition(opacity: anim, child: child),
+        ),
+        (route) => false,
+      );
+    }
   }
 
   void _confirmSignOut() {
+    final pendingTotal =
+        SyncQueueService.pendingCount + SyncQueueService.failedCount;
+
+    if (pendingTotal > 0) {
+      showDialog(
+        context: context,
+        builder: (dialogCtx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Row(
+            children: [
+              Icon(Icons.cloud_upload_rounded, color: AppColors.warning),
+              SizedBox(width: 8),
+              Expanded(child: Text('Unsynced Changes')),
+            ],
+          ),
+          content: Text(
+            '$pendingTotal changes haven\'t been uploaded yet. They stay on this device and upload automatically next time you sign in.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: Text('cancel'.tr),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.warning,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                Navigator.pop(dialogCtx);
+                _proceedSignOut();
+              },
+              child: const Text('Sign out anyway'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     showDialog(
       context: context,
       builder: (dialogCtx) => AlertDialog(
@@ -212,7 +328,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             const Icon(Icons.logout_rounded, color: AppColors.danger),
             const SizedBox(width: 8),
-            Text('lock_sign_out'.tr),
+            Expanded(child: Text('lock_sign_out'.tr)),
           ],
         ),
         content: const Text(
@@ -228,68 +344,148 @@ class _SettingsScreenState extends State<SettingsScreen> {
               backgroundColor: AppColors.danger,
               foregroundColor: Colors.white,
             ),
-            onPressed: () async {
+            onPressed: () {
               Navigator.pop(dialogCtx);
-              DeviceUtils.hapticHeavy();
-
-              // Smooth Locking Animation
-              showDialog(
-                context: context,
-                barrierDismissible: false,
-                barrierColor: Colors.black.withValues(alpha: 0.8),
-                builder: (_) => Center(
-                  child: Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: AppColors.darkCard,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.white12),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const FamilyCareLogo(size: 60),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'Locking Health Vault...',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Clearing active session keys',
-                          style: TextStyle(
-                            color: Colors.grey.shade400,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-
-              await Future.delayed(const Duration(milliseconds: 900));
-              await AuthService.clearSession();
-
-              if (mounted) {
-                Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-                  PageRouteBuilder(
-                    transitionDuration: const Duration(milliseconds: 500),
-                    pageBuilder: (context, anim, secondaryAnimation) =>
-                        const LoginScreen(),
-                    transitionsBuilder:
-                        (context, anim, secondaryAnimation, child) =>
-                            FadeTransition(opacity: anim, child: child),
-                  ),
-                  (route) => false,
-                );
-              }
+              _proceedSignOut();
             },
             child: Text('sign_out'.tr),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _proceedRemoveLocalData() async {
+    DeviceUtils.hapticHeavy();
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withValues(alpha: 0.8),
+      builder: (_) => Center(
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: AppColors.darkCard,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white12),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const FamilyCareLogo(size: 60),
+              const SizedBox(height: 16),
+              const Text(
+                'Wiping Local Data...',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Removing device storage and queues',
+                style: TextStyle(
+                  color: Colors.grey.shade400,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await AuthService.removeLocalData();
+
+    if (mounted) {
+      Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+        PageRouteBuilder(
+          transitionDuration: const Duration(milliseconds: 500),
+          pageBuilder: (context, anim, secondaryAnimation) =>
+              const LoginScreen(),
+          transitionsBuilder:
+              (context, anim, secondaryAnimation, child) =>
+                  FadeTransition(opacity: anim, child: child),
+        ),
+        (route) => false,
+      );
+    }
+  }
+
+  void _confirmRemoveLocalData() {
+    showDialog(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.delete_forever_rounded, color: AppColors.danger),
+            SizedBox(width: 8),
+            Expanded(child: Text('Remove Local Data')),
+          ],
+        ),
+        content: const Text(
+          'This will sign you out and completely delete all health records, family members, medicines, and queues saved on this device.\n\nData already synced to your backend cloud account will remain safe.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: Text('cancel'.tr),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              Navigator.pop(dialogCtx);
+              final pendingTotal =
+                  SyncQueueService.pendingCount + SyncQueueService.failedCount;
+
+              if (pendingTotal > 0) {
+                // Double confirmation if unsynced items exist
+                showDialog(
+                  context: context,
+                  builder: (doubleCtx) => AlertDialog(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    title: const Row(
+                      children: [
+                        Icon(Icons.warning_amber_rounded, color: AppColors.danger),
+                        SizedBox(width: 8),
+                        Expanded(child: Text('Permanent Data Loss!')),
+                      ],
+                    ),
+                    content: Text(
+                      "You have $pendingTotal unsynced changes that haven't been uploaded to the backend server yet.\n\nDeleting local data now will PERMANENTLY DESTROY these $pendingTotal changes. Are you completely sure?",
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(doubleCtx),
+                        child: const Text('Keep Data & Cancel'),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.danger,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () {
+                          Navigator.pop(doubleCtx);
+                          _proceedRemoveLocalData();
+                        },
+                        child: const Text('Delete Everything & Sign Out'),
+                      ),
+                    ],
+                  ),
+                );
+              } else {
+                _proceedRemoveLocalData();
+              }
+            },
+            child: const Text('Continue'),
           ),
         ],
       ),
@@ -340,13 +536,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
 
-          // Logged-in User Profile Header Card
+          // Logged-in User Profile Header Card (Tappable with Chevron -> ProfileScreen)
           ValueListenableBuilder<UserModel>(
             valueListenable: AuthService.currentUserNotifier,
             builder: (context, user, _) {
               return Container(
                 margin: const EdgeInsets.only(bottom: 16),
-                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: cardColor,
                   borderRadius: BorderRadius.circular(18),
@@ -361,152 +556,94 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ],
                 ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 26,
-                      backgroundColor: AppColors.primaryBlue.withValues(
-                        alpha: 0.15,
-                      ),
-                      child: Text(
-                        user.name.isNotEmpty ? user.name[0].toUpperCase() : 'U',
-                        style: const TextStyle(
-                          color: AppColors.primaryBlue,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 20,
+                child: Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(18),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () {
+                      DeviceUtils.hapticLight();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const ProfileScreen(),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
                         children: [
-                          Text(
-                            user.name,
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: textColor,
+                          CircleAvatar(
+                            radius: 26,
+                            backgroundColor: AppColors.primaryBlue.withValues(
+                              alpha: 0.15,
                             ),
-                            overflow: TextOverflow.ellipsis,
+                            backgroundImage: (user.avatarUrl != null &&
+                                    user.avatarUrl!.isNotEmpty)
+                                ? NetworkImage(user.avatarUrl!)
+                                : null,
+                            child: (user.avatarUrl == null ||
+                                    user.avatarUrl!.isEmpty)
+                                ? Text(
+                                    user.name.isNotEmpty
+                                        ? user.name[0].toUpperCase()
+                                        : 'U',
+                                    style: const TextStyle(
+                                      color: AppColors.primaryBlue,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 20,
+                                    ),
+                                  )
+                                : null,
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            user.email,
-                            style: TextStyle(fontSize: 12, color: subtextColor),
-                            overflow: TextOverflow.ellipsis,
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  user.name,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color: textColor,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  user.email,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: subtextColor,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 6),
+                                StatusChip(
+                                  label: user.friendlyRoleLabel,
+                                  color: AppColors.secondaryTeal,
+                                  fontSize: 12,
+                                ),
+                              ],
+                            ),
                           ),
-                          const SizedBox(height: 6),
-                          StatusChip(
-                            label: user.role.replaceAll('_', ' '),
-                            color: AppColors.secondaryTeal,
-                            fontSize: 12,
+                          const SizedBox(width: 8),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: subtextColor,
+                            size: 24,
                           ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              );
-            },
-          ),
-
-          // Backend Connectivity & Offline Vault Interactive Guide Card
-          ValueListenableBuilder<bool>(
-            valueListenable: ApiClient.isLiveNotifier,
-            builder: (context, isLive, _) {
-              return Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: isLive
-                      ? AppColors.success.withValues(alpha: 0.12)
-                      : AppColors.primaryBlue.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: isLive ? AppColors.success : AppColors.primaryBlue,
-                    width: 1,
                   ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          isLive
-                              ? Icons.cloud_done_rounded
-                              : Icons.cloud_off_rounded,
-                          color: isLive
-                              ? AppColors.success
-                              : AppColors.primaryBlue,
-                          size: 26,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                isLive
-                                    ? 'Cloud Server Synchronized'
-                                    : 'Local Device Storage (Offline)',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                  color: isLive
-                                      ? AppColors.success
-                                      : AppColors.primaryBlue,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                isLive
-                                    ? 'Connected to ${SupabaseConfig.isConfigured ? SupabaseConfig.supabaseUrl : _currentApiUrl}'
-                                    : 'Operating in secure offline mode (${SupabaseConfig.isConfigured ? SupabaseConfig.supabaseUrl : _currentApiUrl})',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: subtextColor,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onPressed: _showApiConfigDialog,
-                        icon: const Icon(
-                          Icons.settings_ethernet_rounded,
-                          size: 14,
-                        ),
-                        label: const Text(
-                          'Configure Backend API',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
               );
             },
           ),
 
-          const SizedBox(height: 24),
+          const SizedBox(height: 8),
 
           // Section: Appearance & Language
           _buildSectionHeader('appearance_lang'.tr, textColor),
@@ -649,7 +786,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           const SizedBox(height: 24),
 
-          // Section: Security & Biometrics
+          // Section: Security & Vault
           _buildSectionHeader('security_vault'.tr, textColor),
           const SizedBox(height: 10),
           Material(
@@ -663,31 +800,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             child: Column(
               children: [
-                SwitchListTile(
-                  secondary: const Icon(
-                    Icons.fingerprint_rounded,
-                    color: AppColors.secondaryTeal,
-                  ),
-                  title: Text(
-                    'Admin Biometric Quick Unlock',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: textColor,
-                    ),
-                  ),
-                  subtitle: Text(
-                    'Fingerprint / Face ID for instant admin login & credential auth',
-                    style: TextStyle(fontSize: 12, color: subtextColor),
-                  ),
-                  value: _biometricsEnabled,
-                  activeThumbColor: AppColors.secondaryTeal,
-                  onChanged: (val) {
-                    DeviceUtils.hapticSelection();
-                    setState(() => _biometricsEnabled = val);
-                    AuthService.setBiometricsEnabled(val);
-                  },
-                ),
-                const Divider(height: 1, indent: 60),
                 ListTile(
                   leading: const Icon(
                     Icons.lock_outline_rounded,
@@ -860,6 +972,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
                 const Divider(height: 1, indent: 60),
+                ValueListenableBuilder<ShakeSensitivity>(
+                  valueListenable: ShakeDetectorService.sensitivityNotifier,
+                  builder: (context, sensitivity, _) {
+                    return ListTile(
+                      leading: const Icon(
+                        Icons.speed_rounded,
+                        color: AppColors.secondaryTeal,
+                      ),
+                      title: Text(
+                        'Shake Sensitivity',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: textColor,
+                        ),
+                      ),
+                      subtitle: Text(
+                        sensitivity.label,
+                        style: TextStyle(fontSize: 12, color: subtextColor),
+                      ),
+                      trailing: DropdownButton<ShakeSensitivity>(
+                        value: sensitivity,
+                        underline: const SizedBox.shrink(),
+                        icon: const Icon(Icons.arrow_drop_down_rounded),
+                        dropdownColor: cardColor,
+                        items: ShakeSensitivity.values.map((s) {
+                          return DropdownMenuItem<ShakeSensitivity>(
+                            value: s,
+                            child: Text(
+                              s.name[0].toUpperCase() + s.name.substring(1),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: textColor,
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (newSens) {
+                          if (newSens != null) {
+                            DeviceUtils.hapticSelection();
+                            ShakeDetectorService.setSensitivity(newSens);
+                          }
+                        },
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1, indent: 60),
                 ListTile(
                   leading: const Icon(
                     Icons.contact_phone_outlined,
@@ -987,9 +1147,232 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 12),
+
+          // Explicit "Sign out and remove data from this device" Button
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.danger.withValues(alpha: 0.8),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              onPressed: _confirmRemoveLocalData,
+              icon: const Icon(Icons.delete_forever_rounded, size: 18),
+              label: const Text(
+                'Sign out and remove data from this device',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          _buildSyncIssuesSection(isDark),
+          ValueListenableBuilder<bool>(
+            valueListenable: ApiClient.isLiveNotifier,
+            builder: (context, isLive, _) {
+              return Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: isLive
+                      ? AppColors.success.withValues(alpha: 0.12)
+                      : AppColors.primaryBlue.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isLive ? AppColors.success : AppColors.primaryBlue,
+                    width: 1,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          isLive
+                              ? Icons.cloud_done_rounded
+                              : Icons.cloud_off_rounded,
+                          color: isLive
+                              ? AppColors.success
+                              : AppColors.primaryBlue,
+                          size: 26,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isLive
+                                    ? 'Cloud Server Synchronized'
+                                    : 'Local Device Storage (Offline)',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                  color: isLive
+                                      ? AppColors.success
+                                      : AppColors.primaryBlue,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                isLive
+                                    ? 'Connected to $_currentApiUrl'
+                                    : 'Operating in secure offline mode ($_currentApiUrl)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: subtextColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: _showApiConfigDialog,
+                        icon: const Icon(
+                          Icons.settings_ethernet_rounded,
+                          size: 14,
+                        ),
+                        label: const Text(
+                          'Configure Backend API',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
           const SizedBox(height: 20),
         ],
       ),
+    );
+  }
+
+  Widget _buildSyncIssuesSection(bool isDark) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        SyncQueueService.failedCountNotifier,
+        SyncQueueService.pendingCountNotifier,
+      ]),
+      builder: (context, _) {
+        final failed = SyncQueueService.failedCount;
+        final pending = SyncQueueService.pendingCount;
+        if (failed == 0 && pending == 0) {
+          return const SizedBox.shrink();
+        }
+
+        final lastErr = SyncQueueService.lastErrorMessage ??
+            (failed > 0
+                ? 'Upload failed after 5 attempts.'
+                : 'Pending upload to backend server.');
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: failed > 0
+                ? AppColors.danger.withValues(alpha: isDark ? 0.15 : 0.08)
+                : AppColors.warning.withValues(alpha: isDark ? 0.15 : 0.08),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: failed > 0
+                  ? AppColors.danger.withValues(alpha: 0.4)
+                  : AppColors.warning.withValues(alpha: 0.4),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    failed > 0
+                        ? Icons.sync_problem_rounded
+                        : Icons.cloud_upload_outlined,
+                    color: failed > 0 ? AppColors.danger : AppColors.warning,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      failed > 0
+                          ? 'Sync issues ($failed failed, $pending pending)'
+                          : 'Pending sync ($pending changes)',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color:
+                            failed > 0 ? AppColors.danger : AppColors.warning,
+                      ),
+                    ),
+                  ),
+                  if (failed > 0)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primaryBlue,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      onPressed: () async {
+                        DeviceUtils.hapticLight();
+                        await SyncQueueService.retryFailed();
+                      },
+                      icon: const Icon(Icons.refresh_rounded, size: 14),
+                      label: const Text(
+                        'Retry',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                lastErr,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? Colors.grey.shade300 : Colors.grey.shade800,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

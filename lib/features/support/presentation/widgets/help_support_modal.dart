@@ -4,6 +4,7 @@ import 'package:familycare/core/utils/device_utils.dart';
 import 'package:familycare/models/support_ticket_model.dart';
 import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/support_ticket_service.dart';
+import 'package:familycare/services/sync_queue_service.dart';
 import 'package:familycare/widgets/status_chip.dart';
 
 class HelpSupportModal extends StatefulWidget {
@@ -74,17 +75,20 @@ class _HelpSupportModalState extends State<HelpSupportModal> {
     _descriptionController.clear();
 
     DeviceUtils.hapticSuccess();
+    final msg = SyncQueueService.lastOperationQueuedOffline
+        ? 'Saved on this device. Will upload when possible.'
+        : 'Issue sent to Web Caregiver Portal successfully!';
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
+      SnackBar(
         backgroundColor: AppColors.success,
         content: Row(
           children: [
-            Icon(Icons.check_circle_rounded, color: Colors.white),
-            SizedBox(width: 10),
+            const Icon(Icons.check_circle_rounded, color: Colors.white),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Issue sent to Web Caregiver Portal successfully!',
-                style: TextStyle(fontWeight: FontWeight.w600),
+                msg,
+                style: const TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
           ],
@@ -304,8 +308,9 @@ class _HelpSupportModalState extends State<HelpSupportModal> {
                                       : subtextColor,
                                 ),
                                 onSelected: (val) {
-                                  if (val)
+                                  if (val) {
                                     setState(() => _selectedCategory = cat);
+                                  }
                                 },
                               ),
                             );
@@ -348,8 +353,9 @@ class _HelpSupportModalState extends State<HelpSupportModal> {
                                   color: isSel ? pColor : subtextColor,
                                 ),
                                 onSelected: (val) {
-                                  if (val)
+                                  if (val) {
                                     setState(() => _selectedPriority = p);
+                                  }
                                 },
                               ),
                             ),
@@ -481,17 +487,19 @@ class _HelpSupportModalState extends State<HelpSupportModal> {
                       itemBuilder: (context, idx) {
                         final t = tickets[idx];
                         Color statusColor = AppColors.primaryBlue;
-                        if (t.status == 'RESOLVED')
+                        if (t.status == 'RESOLVED') {
                           statusColor = AppColors.success;
-                        if (t.status == 'IN_PROGRESS')
+                        }
+                        if (t.status == 'IN_PROGRESS') {
                           statusColor = AppColors.warning;
+                        }
 
                         return Container(
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
                             color: isDark
                                 ? const Color(0xFF182238)
-                                : const Color(0xFFF8FAFC),
+                                : AppColors.lightCardSubtle,
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(color: borderColor),
                           ),

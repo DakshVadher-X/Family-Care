@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,8 +10,19 @@ import 'package:familycare/main.dart';
 import 'package:familycare/services/auth_service.dart';
 import 'package:familycare/services/emergency_service.dart';
 
+enum ShakeSensitivity {
+  low(27.0, 'Low (Hard shake)'),
+  medium(22.0, 'Medium (Normal shake)'),
+  high(18.0, 'High (Light shake)');
+
+  final double threshold;
+  final String label;
+  const ShakeSensitivity(this.threshold, this.label);
+}
+
 class ShakeDetectorService {
   static const String _prefKey = 'familycare_shake_sos_enabled';
+  static const String _prefSensitivityKey = 'familycare_shake_sensitivity';
 
   static String get _prefEmergencyName {
     final uid = AuthService.currentUser.id;
@@ -29,16 +42,19 @@ class ShakeDetectorService {
     true,
   );
 
+  static final ValueNotifier<ShakeSensitivity> sensitivityNotifier =
+      ValueNotifier<ShakeSensitivity>(ShakeSensitivity.medium);
+
   static StreamSubscription<AccelerometerEvent>? _subscription;
   static DateTime _lastShakeTime = DateTime.fromMillisecondsSinceEpoch(0);
-  static const double _shakeThresholdGravity =
-      22.0; // Acceleration magnitude spike
-  static const Duration _cooldown = Duration(seconds: 4);
+  static const Duration _cooldown = Duration(seconds: 6);
   static final List<DateTime> _spikeTimestamps = [];
 
   static String emergencyContactName = '';
   static String emergencyPhoneNumber = '';
 
+  static DateTime get lastShakeTime => _lastShakeTime;
+  static Duration get cooldownDuration => _cooldown;
 
   static Future<void> init() async {
     try {
@@ -46,6 +62,16 @@ class ShakeDetectorService {
       isShakeEnabledNotifier.value = prefs.getBool(_prefKey) ?? true;
       emergencyContactName = prefs.getString(_prefEmergencyName) ?? '';
       emergencyPhoneNumber = prefs.getString(_prefEmergencyPhone) ?? '';
+
+      final sensStr = prefs.getString(_prefSensitivityKey);
+      if (sensStr != null) {
+        try {
+          sensitivityNotifier.value = ShakeSensitivity.values.firstWhere(
+            (s) => s.name.toLowerCase() == sensStr.toLowerCase(),
+            orElse: () => ShakeSensitivity.medium,
+          );
+        } catch (_) {}
+      }
 
       if (emergencyContactName.isEmpty &&
           AuthService.currentUser.name.isNotEmpty) {
@@ -56,6 +82,16 @@ class ShakeDetectorService {
       debugPrint('ShakeDetectorService: init error: $e');
     }
     startListening();
+  }
+
+  static Future<void> setSensitivity(ShakeSensitivity sensitivity) async {
+    sensitivityNotifier.value = sensitivity;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefSensitivityKey, sensitivity.name);
+    } catch (e) {
+      debugPrint('ShakeDetectorService: setSensitivity error: $e');
+    }
   }
 
   static Future<void> setEmergencyContact({
@@ -92,11 +128,18 @@ class ShakeDetectorService {
   static void startListening() {
     if (_subscription != null) return;
     if (!isShakeEnabledNotifier.value) return;
+    if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) return;
 
-    try {
+    runZonedGuarded(() {
       _subscription = accelerometerEventStream().listen(
         (AccelerometerEvent event) {
           if (!isShakeEnabledNotifier.value) return;
+
+          // Prevent duplicate dispatch if Emergency SOS is already running
+          if (EmergencyService.isDispatching) {
+            _spikeTimestamps.clear();
+            return;
+          }
 
           final now = DateTime.now();
 
@@ -106,13 +149,15 @@ class ShakeDetectorService {
           final gZ = event.z;
           final magnitude = sqrt(gX * gX + gY * gY + gZ * gZ);
 
-          if (magnitude > _shakeThresholdGravity) {
+          final threshold = sensitivityNotifier.value.threshold;
+
+          if (magnitude > threshold) {
             _spikeTimestamps.add(now);
             _spikeTimestamps.removeWhere(
               (t) => now.difference(t) > const Duration(milliseconds: 1500),
             );
 
-            // Require at least 3 magnitude spikes within 1.5 seconds and respect 4s cooldown
+            // Require at least 3 magnitude spikes within 1.5 seconds and respect 6s cooldown
             if (_spikeTimestamps.length >= 3 &&
                 now.difference(_lastShakeTime) >= _cooldown) {
               _lastShakeTime = now;
@@ -138,9 +183,9 @@ class ShakeDetectorService {
         },
         cancelOnError: false,
       );
-    } catch (e) {
-      debugPrint('ShakeDetectorService: startListening error: $e');
-    }
+    }, (error, _) {
+      debugPrint('ShakeDetectorService: startListening error: $error');
+    });
   }
 
   static void stopListening() {
@@ -148,14 +193,21 @@ class ShakeDetectorService {
     _subscription = null;
   }
 
-  static Future<void> clearData() async {
+  /// Reset in-memory state only (keeps local storage intact)
+  static void resetMemory() {
+    clearData(deleteStorage: false);
+  }
+
+  static Future<void> clearData({bool deleteStorage = true}) async {
     stopListening();
     emergencyContactName = '';
     emergencyPhoneNumber = '';
+    if (!deleteStorage) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_prefEmergencyName);
       await prefs.remove(_prefEmergencyPhone);
+      await prefs.remove(_prefSensitivityKey);
     } catch (e) {
       debugPrint('ShakeDetectorService: clearData error: $e');
     }
@@ -163,6 +215,7 @@ class ShakeDetectorService {
 
   /// Manually simulates a shake SOS using the shared EmergencyService flow
   static void simulateShake(BuildContext context) {
+    if (EmergencyService.isDispatching) return;
     EmergencyService.dispatchSos(
       context,
       memberName: AuthService.currentUser.name.isNotEmpty

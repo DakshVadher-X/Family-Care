@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:familycare/core/config/supabase_config.dart';
-import 'package:familycare/core/database/supabase_tables.dart';
+import 'package:familycare/core/utils/id_utils.dart';
+import 'package:familycare/core/network/api_client.dart';
+import 'package:familycare/core/network/api_endpoints.dart';
 import 'package:familycare/core/utils/device_utils.dart';
 import 'package:familycare/services/activity_service.dart';
 import 'package:familycare/services/auth_service.dart';
@@ -10,6 +11,7 @@ import 'package:familycare/services/emergency_service.dart';
 import 'package:familycare/services/location_service.dart';
 import 'package:familycare/services/shake_detector_service.dart';
 import 'package:familycare/core/constants/emergency_numbers.dart';
+import 'package:familycare/features/emergency/data/models/emergency_contact_model.dart';
 import 'package:familycare/widgets/status_chip.dart';
 import 'package:familycare/widgets/senior_ok_checkin_card.dart';
 
@@ -24,12 +26,21 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
   // 0: Senior Citizen SOS, 1: Adult / General Emergency
   int _sosModeIndex = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    EmergencyService.loadContacts();
+  }
+
   void _triggerEmergencyCountdown({
     required String actionTitle,
     required VoidCallback onDispatch,
   }) {
     DeviceUtils.hapticHeavy();
-    int remaining = 3;
+    DeviceUtils.startEmergencyBuzzer(maxDuration: const Duration(seconds: 15));
+    DeviceUtils.startSosVibration();
+
+    int remaining = 5;
     Timer? timer;
     bool isCancelled = false;
 
@@ -51,6 +62,8 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                 DeviceUtils.hapticMedium();
               } else {
                 t.cancel();
+                DeviceUtils.stopEmergencyBuzzer();
+                DeviceUtils.stopSosVibration();
                 if (Navigator.of(dialogCtx).canPop()) {
                   Navigator.of(dialogCtx).pop();
                 }
@@ -159,6 +172,8 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                     onPressed: () {
                       isCancelled = true;
                       timer?.cancel();
+                      DeviceUtils.stopEmergencyBuzzer();
+                      DeviceUtils.stopSosVibration();
                       DeviceUtils.hapticLight();
                       Navigator.of(dialogCtx).pop();
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -186,6 +201,8 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
                     onPressed: () {
                       isCancelled = true;
                       timer?.cancel();
+                      DeviceUtils.stopEmergencyBuzzer();
+                      DeviceUtils.stopSosVibration();
                       Navigator.of(dialogCtx).pop();
                       _executeSosDispatch(actionTitle, onDispatch);
                     },
@@ -217,39 +234,32 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
 
     final loc = await LocationService.getCurrentLocation();
 
-    // 1. Record emergency event in Supabase
+    // 1. Record emergency event on Spring Boot backend -> PostgreSQL HealthCare
     final userId = currentUser.id;
     if (userId.isNotEmpty) {
-      final row = SupabaseTables.emergencyEventToRow(
-        id: IdUtils.newUuid(),
-        userId: userId,
-        memberName: primaryMember?.name ?? 'Family Member',
-        triggerType: actionTitle,
-        contactName: primaryMember?.name ?? 'Emergency Contact',
-        contactPhone: primaryMember?.emergencyPhone ?? '+1 (555) 911-2048',
-        latitude: loc.isSuccess ? loc.latitude : null,
-        longitude: loc.isSuccess ? loc.longitude : null,
-        locationStatus: loc.status.name,
-        smsComposerOpened: false,
-      );
-
-      if (SupabaseConfig.isConfigured) {
-        SupabaseConfig.client
-            .from(SupabaseTables.emergencyEvents)
-            .upsert(row, onConflict: 'id')
-            .catchError((e) {
-              debugPrint('EmergencyScreen: SOS event save error: $e');
-            });
-      }
+      final clientEventId = IdUtils.newUuid();
+      final body = <String, dynamic>{
+        'clientEventId': clientEventId,
+        if (loc.isSuccess) 'latitude': loc.latitude,
+        if (loc.isSuccess) 'longitude': loc.longitude,
+      };
+      ApiClient.requestDetailed(
+        ApiEndpoints.emergencySos,
+        method: 'POST',
+        body: body,
+      ).catchError((e) {
+        debugPrint('EmergencyScreen: SOS event save error: $e');
+        return const ApiResponse(statusCode: 0, isNetworkError: true);
+      });
     }
 
     // 2. Log in ActivityService
     ActivityService.logActivity(
       title: 'Emergency SOS Dispatched',
       description:
-          '$actionTitle triggered for ${primaryMember?.name ?? 'Grandma Rose'}. Caregivers and responders notified.',
+          '$actionTitle triggered for ${primaryMember?.name ?? 'Family Member'}. Caregivers and responders notified.',
       actorName: currentUser.name,
-      targetMember: primaryMember?.name ?? 'Grandma Rose',
+      targetMember: primaryMember?.name ?? 'Family Member',
       type: 'EMERGENCY',
     );
 
@@ -261,6 +271,8 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
   Widget build(BuildContext context) {
     final members = FamilyService.currentMembers;
     final primaryMember = members.isNotEmpty ? members.first : null;
+    final bool hasEmergencyContact = primaryMember != null &&
+        primaryMember.emergencyPhone.trim().isNotEmpty;
 
     return Scaffold(
       backgroundColor: const Color(0xFF0B1320),
@@ -293,11 +305,11 @@ class _EmergencyScreenState extends State<EmergencyScreen> {
             onPressed: () {
               final summary =
                   '''EMERGENCY MEDICAL SUMMARY - FAMILYCARE
-Patient: ${primaryMember?.name ?? 'Grandma Rose'} (Age ${primaryMember?.age ?? 78})
-Blood Type: ${primaryMember?.bloodType ?? 'O+'}
-Allergies: ${primaryMember?.allergies.join(', ') ?? 'Penicillin, Sulfa'}
-Conditions: ${primaryMember?.condition ?? 'Hypertension'}
-Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
+Patient: ${primaryMember != null ? '${primaryMember.name} (Age ${primaryMember.age})' : 'Not set'}
+Blood Type: ${primaryMember != null && primaryMember.bloodType.isNotEmpty ? primaryMember.bloodType : 'Not set'}
+Allergies: ${primaryMember != null && primaryMember.allergies.isNotEmpty ? primaryMember.allergies.join(', ') : 'None documented'}
+Conditions: ${primaryMember != null && primaryMember.condition.isNotEmpty ? primaryMember.condition : 'None documented'}
+Emergency Contact: ${primaryMember != null && primaryMember.emergencyPhone.isNotEmpty ? primaryMember.emergencyPhone : 'Not configured'}''';
               DeviceUtils.shareSummary(context, summary);
             },
           ),
@@ -419,13 +431,61 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
               ),
               const SizedBox(height: 16),
 
+              if (!hasEmergencyContact)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEF4444).withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: const Color(0xFFEF4444),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        color: Color(0xFFEF4444),
+                        size: 28,
+                      ),
+                      SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'No Emergency Contact Configured',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
+                            ),
+                            SizedBox(height: 3),
+                            Text(
+                              'Please add a family member with an emergency phone number in Family Circle to enable SOS caregiver calls and GPS alerts.',
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
               // ==========================================
               // MODE 0: SENIOR CITIZEN SOS
               // ==========================================
               if (_sosModeIndex == 0) ...[
                 // Senior Morning Check-In Widget
                 SeniorOkCheckinCard(
-                  seniorName: primaryMember?.name ?? 'Grandma Rose',
+                  seniorName: primaryMember?.name ?? 'Family Member',
                 ),
                 const SizedBox(height: 14),
 
@@ -527,11 +587,12 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                               borderRadius: BorderRadius.circular(14),
                             ),
                           ),
-                          onPressed: () => DeviceUtils.makePhoneCall(
-                            context,
-                            primaryMember?.emergencyPhone ??
-                                '+1 (555) 911-2048',
-                          ),
+                          onPressed: hasEmergencyContact
+                              ? () => DeviceUtils.makePhoneCall(
+                                  context,
+                                  primaryMember.emergencyPhone,
+                                )
+                              : null,
                           icon: const Icon(
                             Icons.phone_in_talk_rounded,
                             size: 20,
@@ -561,13 +622,15 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                               borderRadius: BorderRadius.circular(14),
                             ),
                           ),
-                          onPressed: () {
-                            EmergencyService.dispatchSos(
-                              context,
-                              memberName: primaryMember?.name ?? 'Grandma Rose',
-                              triggerType: 'SENIOR_SOS_GPS',
-                            );
-                          },
+                          onPressed: hasEmergencyContact
+                              ? () {
+                                  EmergencyService.dispatchSos(
+                                    context,
+                                    memberName: primaryMember.name,
+                                    triggerType: 'SENIOR_SOS_GPS',
+                                  );
+                                }
+                              : null,
                           icon: const Icon(
                             Icons.share_location_rounded,
                             size: 20,
@@ -586,6 +649,36 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF25D366),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: () {
+                      EmergencyService.dispatchSos(
+                        context,
+                        memberName: primaryMember?.name ?? 'Senior Family Member',
+                        triggerType: 'SENIOR_WHATSAPP_SOS',
+                      );
+                    },
+                    icon: const Icon(Icons.chat_bubble_rounded, size: 20),
+                    label: const Text(
+                      'SEND WHATSAPP SOS WITH GPS',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
                 ),
               ],
 
@@ -719,13 +812,15 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    onPressed: () {
-                      EmergencyService.dispatchSos(
-                        context,
-                        memberName: primaryMember?.name ?? 'Grandma Rose',
-                        triggerType: 'TRAUMA_SOS_GPS',
-                      );
-                    },
+                    onPressed: hasEmergencyContact
+                        ? () {
+                            EmergencyService.dispatchSos(
+                              context,
+                              memberName: primaryMember.name,
+                              triggerType: 'TRAUMA_SOS_GPS',
+                            );
+                          }
+                        : null,
                     icon: const Icon(
                       Icons.sms_rounded,
                       color: Color(0xFFEF4444),
@@ -740,6 +835,36 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                           fontWeight: FontWeight.bold,
                           letterSpacing: 0.5,
                         ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF25D366),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: () {
+                      EmergencyService.dispatchSos(
+                        context,
+                        memberName: primaryMember?.name ?? 'Family Member',
+                        triggerType: 'TRAUMA_WHATSAPP_SOS',
+                      );
+                    },
+                    icon: const Icon(Icons.chat_bubble_rounded, size: 20),
+                    label: const Text(
+                      'SEND WHATSAPP SOS ALERT WITH GPS',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.5,
                       ),
                     ),
                   ),
@@ -781,7 +906,10 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                       ),
                       child: Center(
                         child: Text(
-                          primaryMember?.bloodType ?? 'O+',
+                          primaryMember != null &&
+                                  primaryMember.bloodType.isNotEmpty
+                              ? primaryMember.bloodType
+                              : '—',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 24,
@@ -796,7 +924,7 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            primaryMember?.name ?? 'Grandma Rose',
+                            primaryMember?.name ?? 'No Member Configured',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 18,
@@ -806,7 +934,9 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Age: ${primaryMember?.age ?? 78} • ${primaryMember?.relation ?? 'Grandmother'}',
+                            primaryMember != null
+                                ? 'Age: ${primaryMember.age} • ${primaryMember.relation}'
+                                : 'Add member in Family Circle',
                             style: const TextStyle(
                               color: Colors.white70,
                               fontSize: 12,
@@ -834,18 +964,18 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                 title: 'SEVERE ALLERGIES (CONTRAINDICATIONS)',
                 icon: Icons.warning_amber_rounded,
                 iconColor: const Color(0xFFF59E0B),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _buildPillTag(
-                      'Penicillin (Severe Anaphylaxis)',
-                      const Color(0xFFEF4444),
-                    ),
-                    _buildPillTag('Sulfa-based Drugs', const Color(0xFFEF4444)),
-                    _buildPillTag('Peanuts', const Color(0xFFF59E0B)),
-                  ],
-                ),
+                child: (primaryMember != null && primaryMember.allergies.isNotEmpty)
+                    ? Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: primaryMember.allergies
+                            .map((a) => _buildPillTag(a, const Color(0xFFEF4444)))
+                            .toList(),
+                      )
+                    : const Text(
+                        'No documented severe allergies',
+                        style: TextStyle(color: Colors.white60, fontSize: 12),
+                      ),
               ),
 
               const SizedBox(height: 16),
@@ -855,59 +985,115 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                 title: 'CHRONIC MEDICAL CONDITIONS',
                 icon: Icons.health_and_safety_rounded,
                 iconColor: const Color(0xFF3B82F6),
-                child: Column(
-                  children: [
-                    _buildConditionRow(
-                      'Hypertension (High Blood Pressure)',
-                      'Monitored daily via Smart BP Cuff',
-                    ),
-                    const Divider(color: Colors.white10),
-                    _buildConditionRow(
-                      'Mild Osteoarthritis',
-                      'Post-surgical recovery verified',
-                    ),
-                  ],
-                ),
+                child: (primaryMember != null &&
+                        primaryMember.condition.trim().isNotEmpty)
+                    ? _buildConditionRow(
+                        primaryMember.condition,
+                        'Documented health condition',
+                      )
+                    : const Text(
+                        'No documented chronic conditions',
+                        style: TextStyle(color: Colors.white60, fontSize: 12),
+                      ),
               ),
 
               const SizedBox(height: 16),
 
               // Emergency Contacts
-              _buildCriticalSection(
-                title: 'DIRECT EMERGENCY CONTACTS',
-                icon: Icons.phone_in_talk_rounded,
-                iconColor: const Color(0xFF10B981),
-                child: Column(
-                  children: [
-                    _buildContactTile(
-                      context,
-                      name:
-                          'Primary Caregiver (${AuthService.currentUser.name.isNotEmpty ? AuthService.currentUser.name : "Caregiver"})',
-                      role: AuthService.currentUser.role.isNotEmpty
-                          ? AuthService.currentUser.role.replaceAll('_', ' ')
-                          : 'Account Holder',
-                      phone:
-                          ShakeDetectorService.emergencyPhoneNumber.isNotEmpty
-                          ? ShakeDetectorService.emergencyPhoneNumber
-                          : 'Not Configured',
+              ValueListenableBuilder<List<EmergencyContactModel>>(
+                valueListenable: EmergencyService.contactsNotifier,
+                builder: (context, savedContacts, _) {
+                  return _buildCriticalSection(
+                    title: 'DIRECT EMERGENCY CONTACTS',
+                    icon: Icons.phone_in_talk_rounded,
+                    iconColor: const Color(0xFF10B981),
+                    trailing: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFF10B981),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => _showContactEditorDialog(),
+                      icon: const Icon(Icons.person_add_rounded, size: 14),
+                      label: const Text(
+                        'ADD',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
-                    const Divider(color: Colors.white10),
-                    _buildContactTile(
-                      context,
-                      name: 'Mercy Level 1 Trauma Center',
-                      role: 'Nearest Regional Hospital (2.4 mi)',
-                      phone: '+1 (555) 321-7000',
+                    child: Column(
+                      children: [
+                        if (savedContacts.isEmpty) ...[
+                          _buildContactTile(
+                            context,
+                            name:
+                                'Primary Caregiver (${AuthService.currentUser.name.isNotEmpty ? AuthService.currentUser.name : "Caregiver"})',
+                            role: AuthService.currentUser.role.isNotEmpty
+                                ? AuthService.currentUser.role.replaceAll(
+                                    '_',
+                                    ' ',
+                                  )
+                                : 'Account Holder',
+                            phone: (primaryMember != null &&
+                                    primaryMember.emergencyPhone.isNotEmpty)
+                                ? primaryMember.emergencyPhone
+                                : (ShakeDetectorService
+                                        .emergencyPhoneNumber
+                                        .isNotEmpty
+                                    ? ShakeDetectorService.emergencyPhoneNumber
+                                    : 'Not Configured'),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF10B981),
+                                side: const BorderSide(
+                                  color: Color(0xFF10B981),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              onPressed: () => _showContactEditorDialog(),
+                              icon: const Icon(Icons.add_rounded, size: 16),
+                              label: const Text(
+                                'Add Dedicated Emergency Contact',
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          for (int i = 0; i < savedContacts.length; i++) ...[
+                            if (i > 0) const Divider(color: Colors.white10),
+                            _buildSavedContactTile(context, savedContacts[i]),
+                          ],
+                        ],
+                        const Divider(color: Colors.white10),
+                        _buildContactTile(
+                          context,
+                          name: 'Regional Hospital / Trauma Desk',
+                          role: 'Emergency Medical Services',
+                          phone: EmergencyNumbers.current.ambulance,
+                        ),
+                        const Divider(color: Colors.white10),
+                        _buildContactTile(
+                          context,
+                          name: 'Emergency Dispatch Beacon',
+                          role: 'National Emergency Dispatch',
+                          phone: EmergencyNumbers.current.generalEmergency,
+                          isHighPriority: true,
+                        ),
+                      ],
                     ),
-                    const Divider(color: Colors.white10),
-                    _buildContactTile(
-                      context,
-                      name: 'Emergency Dispatch Beacon',
-                      role: 'National 911 Ambulance Service',
-                      phone: '911',
-                      isHighPriority: true,
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
               const SizedBox(height: 24),
             ],
@@ -922,6 +1108,7 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
     required IconData icon,
     required Color iconColor,
     required Widget child,
+    Widget? trailing,
   }) {
     return Container(
       width: double.infinity,
@@ -949,6 +1136,7 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                   ),
                 ),
               ),
+              ?trailing,
             ],
           ),
           const SizedBox(height: 12),
@@ -1017,6 +1205,7 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
     required String phone,
     bool isHighPriority = false,
   }) {
+    final bool canCall = phone.isNotEmpty && phone != 'Not Configured';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -1047,7 +1236,7 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
             style: ElevatedButton.styleFrom(
               backgroundColor: isHighPriority
                   ? const Color(0xFFEF4444)
-                  : const Color(0xFF10B981),
+                  : (canCall ? const Color(0xFF10B981) : Colors.white24),
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               minimumSize: Size.zero,
@@ -1056,15 +1245,375 @@ Emergency Contact: ${primaryMember?.emergencyPhone ?? '+1 (555) 911-2048'}''';
                 borderRadius: BorderRadius.circular(12),
               ),
             ),
-            onPressed: () => DeviceUtils.makePhoneCall(context, phone),
+            onPressed:
+                canCall ? () => DeviceUtils.makePhoneCall(context, phone) : null,
             icon: const Icon(Icons.call_rounded, size: 14),
             label: Text(
-              isHighPriority ? '911' : 'CALL',
+              isHighPriority ? phone : 'CALL',
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildSavedContactTile(
+    BuildContext context,
+    EmergencyContactModel contact,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        contact.name,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (contact.isPrimary) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: const Color(0xFF10B981),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: const Text(
+                          'PRIMARY',
+                          style: TextStyle(
+                            color: Color(0xFF10B981),
+                            fontSize: 9,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                Text(
+                  '${contact.relation} • ${contact.phoneNumber}',
+                  style: const TextStyle(color: Colors.white60, fontSize: 12),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            constraints: const BoxConstraints(),
+            padding: const EdgeInsets.all(6),
+            icon: const Icon(
+              Icons.chat_bubble_rounded,
+              color: Color(0xFF25D366),
+              size: 18,
+            ),
+            tooltip: 'WhatsApp SOS',
+            onPressed: () async {
+              final loc = await LocationService.getCurrentLocation();
+              final mapsLink = loc.isSuccess
+                  ? 'https://maps.google.com/?q=${loc.latitude},${loc.longitude}'
+                  : 'Location unavailable';
+              final msg =
+                  '🚨 EMERGENCY SOS ALERT: Please help me urgently! My location: $mapsLink';
+              if (context.mounted) {
+                DeviceUtils.launchWhatsApp(
+                  context,
+                  phoneNumber: contact.phoneNumber,
+                  message: msg,
+                );
+              }
+            },
+          ),
+          IconButton(
+            constraints: const BoxConstraints(),
+            padding: const EdgeInsets.all(6),
+            icon: const Icon(
+              Icons.call_rounded,
+              color: Color(0xFF10B981),
+              size: 18,
+            ),
+            tooltip: 'Call Contact',
+            onPressed: () =>
+                DeviceUtils.makePhoneCall(context, contact.phoneNumber),
+          ),
+          IconButton(
+            constraints: const BoxConstraints(),
+            padding: const EdgeInsets.all(6),
+            icon: const Icon(
+              Icons.edit_rounded,
+              color: Colors.white60,
+              size: 18,
+            ),
+            tooltip: 'Edit Contact',
+            onPressed: () => _showContactEditorDialog(contactToEdit: contact),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showContactEditorDialog({EmergencyContactModel? contactToEdit}) {
+    final nameCtrl = TextEditingController(text: contactToEdit?.name ?? '');
+    final phoneCtrl =
+        TextEditingController(text: contactToEdit?.phoneNumber ?? '');
+    final relationCtrl = TextEditingController(
+      text: contactToEdit?.relation ?? 'Family Member',
+    );
+    bool isPrimary = contactToEdit?.isPrimary ?? false;
+    String? errorText;
+
+    showDialog(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: const Color(0xFF131B2E),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: const BorderSide(color: Colors.white24),
+              ),
+              title: Text(
+                contactToEdit == null
+                    ? 'Add Emergency Contact'
+                    : 'Edit Emergency Contact',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (errorText != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEF4444).withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFEF4444)),
+                        ),
+                        child: Text(
+                          errorText!,
+                          style: const TextStyle(
+                            color: Color(0xFFEF4444),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                    TextField(
+                      controller: nameCtrl,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        labelText: 'Contact Name',
+                        labelStyle: const TextStyle(color: Colors.white70),
+                        prefixIcon: const Icon(
+                          Icons.person_rounded,
+                          color: Colors.white70,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: Colors.white24),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                            color: Color(0xFF10B981),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: phoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        labelText: 'Phone Number (e.g. +1234567890)',
+                        labelStyle: const TextStyle(color: Colors.white70),
+                        prefixIcon: const Icon(
+                          Icons.phone_rounded,
+                          color: Colors.white70,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: Colors.white24),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                            color: Color(0xFF10B981),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: relationCtrl,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        labelText: 'Relationship (e.g. Caregiver, Spouse)',
+                        labelStyle: const TextStyle(color: Colors.white70),
+                        prefixIcon: const Icon(
+                          Icons.people_outline_rounded,
+                          color: Colors.white70,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: Colors.white24),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                            color: Color(0xFF10B981),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SwitchListTile(
+                      title: const Text(
+                        'Set as Primary SOS Contact',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'Will be the default recipient for 1-tap SOS calls & alerts',
+                        style: TextStyle(color: Colors.white60, fontSize: 11),
+                      ),
+                      value: isPrimary,
+                      activeThumbColor: const Color(0xFF10B981),
+                      contentPadding: EdgeInsets.zero,
+                      onChanged: (val) =>
+                          setDialogState(() => isPrimary = val),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                if (contactToEdit != null)
+                  TextButton(
+                    onPressed: () async {
+                      Navigator.pop(dialogCtx);
+                      await EmergencyService.deleteContact(contactToEdit.id);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Emergency contact deleted'),
+                          ),
+                        );
+                      }
+                    },
+                    child: const Text(
+                      'Delete',
+                      style: TextStyle(color: Color(0xFFEF4444)),
+                    ),
+                  ),
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogCtx),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(color: Colors.white60),
+                  ),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF10B981),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () async {
+                    final name = nameCtrl.text.trim();
+                    final phone = phoneCtrl.text.trim();
+                    final rel = relationCtrl.text.trim();
+
+                    if (name.isEmpty) {
+                      setDialogState(
+                        () => errorText = 'Contact name is required.',
+                      );
+                      return;
+                    }
+                    if (phone.isEmpty) {
+                      setDialogState(
+                        () => errorText = 'Phone number is required.',
+                      );
+                      return;
+                    }
+
+                    bool ok = false;
+                    if (contactToEdit == null) {
+                      ok = await EmergencyService.addContact(
+                        name: name,
+                        phoneNumber: phone,
+                        relation: rel.isNotEmpty ? rel : 'Emergency Contact',
+                        isPrimary: isPrimary,
+                      );
+                    } else {
+                      ok = await EmergencyService.updateContact(
+                        id: contactToEdit.id,
+                        name: name,
+                        phoneNumber: phone,
+                        relation: rel.isNotEmpty ? rel : 'Emergency Contact',
+                        isPrimary: isPrimary,
+                      );
+                    }
+
+                    if (!ok) {
+                      setDialogState(
+                        () => errorText =
+                            'Invalid phone number or duplicate contact with this number.',
+                      );
+                      return;
+                    }
+
+                    if (dialogCtx.mounted) {
+                      Navigator.pop(dialogCtx);
+                    }
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            contactToEdit == null
+                                ? 'Emergency contact added'
+                                : 'Emergency contact updated',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }
